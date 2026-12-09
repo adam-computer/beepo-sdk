@@ -34,7 +34,7 @@ export interface NotifyEvent {
 
 export interface NotifyOptions {
   token: string;
-  /** Your Worker URL, e.g. https://notifier.<you>.workers.dev */
+  /** Your Worker URL, e.g. https://api.beepo.dev */
   baseUrl: string;
   timeoutMs?: number;
   retries?: number;

@@ -1,4 +1,4 @@
-// NOTIFY_URL=https://notifier.<you>.workers.dev NOTIFY_TOKEN=ntf_... npm run example
+// NOTIFY_URL=https://api.beepo.dev NOTIFY_TOKEN=ntf_... npm run example
 import { createNotifier } from "../dist/index.js";
 
 const notify = createNotifier({
