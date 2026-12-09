@@ -1,0 +1,17 @@
+{
+  "name": "@adamk22/notify",
+  "version": "0.1.0",
+  "description": "Zero-dependency TypeScript client for the Notifier ingest API",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "example": "node examples/send.mjs"
+  },
+  "engines": { "node": ">=18" },
+  "devDependencies": { "typescript": "^5.9.3" }
+}
