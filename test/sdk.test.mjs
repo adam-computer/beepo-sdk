@@ -1,0 +1,107 @@
+// Run: npm test (builds first)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import http from "node:http";
+import { Beepo, validate, verifySignature } from "../dist/index.js";
+
+const secret = "whsec_test";
+const sign = (body, ts = Math.floor(Date.now() / 1000)) =>
+  `t=${ts},v1=${createHmac("sha256", secret).update(`${ts}.${body}`).digest("hex")}`;
+const pressBody = (action_id, payload = { order: 1042 }) =>
+  JSON.stringify({ event_id: "e1", event: "payment.failed", action_id, payload, user: "owner", timestamp: "0" });
+const press = (body, sig = sign(body)) =>
+  new Request("https://app.test/beepo", { method: "POST", body, headers: { "x-beepo-signature": sig } });
+
+test("validate: title only is valid, bad fields explain themselves", () => {
+  assert.deepEqual(validate({ title: "hi" }), []);
+  const errs = validate({ event: "bad name", title: "", actions: [{ id: "x", label: "X", url: "http://no" }] });
+  assert.equal(errs.length, 3);
+  assert.match(errs.join(), /dotted name/);
+});
+
+test("send: dry run, missing token and server errors resolve without throwing", async () => {
+  assert.deepEqual(await new Beepo({ dryRun: true }).send({ title: "x" }), { ok: true });
+  const seen = [];
+  const r = await new Beepo({ token: "", onError: (e) => seen.push(e) }).send({ title: "x" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /BEEPO_TOKEN/);
+  assert.equal(seen.length, 1);
+});
+
+test("send: posts to the API with bearer token and idempotency key", async () => {
+  const orig = globalThis.fetch;
+  let got;
+  globalThis.fetch = async (url, init) => {
+    got = { url, init };
+    return new Response(JSON.stringify({ id: "ev1", chat_id: "c1", thread_id: null }), { status: 202 });
+  };
+  try {
+    const r = await new Beepo({ token: "ntf_x" }).send({ title: "x", actions: [{ id: "refund", label: "Refund", payload: { order: 1 } }] });
+    assert.deepEqual(r, { ok: true, id: "ev1", chatId: "c1", threadId: null, status: 202 });
+    assert.equal(got.url, "https://api.beepo.dev/v1/events");
+    assert.equal(got.init.headers.authorization, "Bearer ntf_x");
+    assert.ok(got.init.headers["idempotency-key"]);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test("actions: routes verified presses to handlers", async () => {
+  const beepo = new Beepo({ signingSecret: secret });
+  const calls = [];
+  const route = beepo.actions({
+    refund: async (a) => void calls.push(a.payload.order),
+    retry: () => ({ queued: true }),
+    boom: () => {
+      throw new Error("card declined");
+    },
+  });
+  let res = await route(press(pressBody("refund")));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true });
+  assert.deepEqual(calls, [1042]);
+  res = await route(press(pressBody("retry")));
+  assert.deepEqual(await res.json(), { queued: true });
+  res = await route(press(pressBody("nope")));
+  assert.equal(res.status, 404);
+  res = await route(press(pressBody("boom")));
+  assert.equal(res.status, 500);
+  assert.match((await res.json()).error, /card declined/);
+  res = await route(press(pressBody("refund"), "t=1,v1=bad"));
+  assert.equal(res.status, 401);
+  const stale = pressBody("refund");
+  res = await route(press(stale, sign(stale, Math.floor(Date.now() / 1000) - 600)));
+  assert.equal(res.status, 401);
+});
+
+test("actions: missing secret gives a clear 500", async () => {
+  const res = await new Beepo({ signingSecret: "" }).actions({}).call(null, press(pressBody("x")));
+  assert.equal(res.status, 500);
+  assert.match((await res.json()).error, /BEEPO_SIGNING_SECRET/);
+});
+
+test("actions.express: works on a raw Node/Express request", async () => {
+  const beepo = new Beepo({ signingSecret: secret });
+  let order;
+  const server = http.createServer(beepo.actions({ refund: ({ payload }) => void (order = payload.order) }).express);
+  await new Promise((r) => server.listen(0, r));
+  try {
+    const body = pressBody("refund");
+    const res = await fetch(`http://localhost:${server.address().port}/beepo`, {
+      method: "POST",
+      body,
+      headers: { "x-beepo-signature": sign(body), "content-type": "application/json" },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(order, 1042);
+  } finally {
+    server.close();
+  }
+});
+
+test("verifySignature: rejects tampered bodies", async () => {
+  const body = pressBody("refund");
+  assert.equal(await verifySignature({ body, signature: sign(body), secret }), true);
+  assert.equal(await verifySignature({ body: body + " ", signature: sign(body), secret }), false);
+});

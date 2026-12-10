@@ -1,13 +1,16 @@
 {
   "name": "@getbeepo/sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-dependency TypeScript client for Beepo: send events from your app to your phone",
   "keywords": [
+    "ai-agents",
+    "alerts",
     "beepo",
+    "llm",
     "notifications",
     "push",
-    "webhook",
-    "alerts"
+    "typescript",
+    "webhook"
   ],
   "homepage": "https://beepo.dev",
   "repository": {
@@ -26,17 +29,21 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./llms.txt": "./llms.txt"
   },
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "llms.txt"
   ],
   "sideEffects": false,
   "scripts": {
     "build": "rm -rf dist && tsc",
-    "prepublishOnly": "npm run build",
+    "typecheck": "tsc --noEmit && tsc --noEmit --strict --target ES2022 --module ES2022 --moduleResolution Bundler --lib ES2022,DOM --skipLibCheck test/types.test-d.ts",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepublishOnly": "npm run typecheck && npm test",
     "example": "npm run build && node examples/send.mjs"
   },
   "engines": {
