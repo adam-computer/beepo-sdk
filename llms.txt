@@ -36,7 +36,13 @@ Options (all optional): `token` (default env BEEPO_TOKEN), `signingSecret` (defa
 import { beepo } from "@/lib/beepo";
 
 await createUser(input);
-beepo.send({ event: "user.signup", title: "New signup", message: input.email, data: { plan: "pro" }, thread: `user-${user.id}` });
+beepo.send({ event: "user.signup", title: "New signup", message: input.email, data: { plan: "pro" }, topic: "signups", group: `user-${user.id}` });
+beepo.send("Deploy finished"); // string shorthand = { title }
+
+// Preset topic (and group/priority/url/image) for related sends:
+const orders = beepo.topic("orders", { group: `order-${order.id}` });
+await orders.send({ event: "order.placed", title: "Order placed" });
+await orders.send({ event: "payment.failed", title: "Payment failed", priority: "high" }); // same card
 ```
 
 Fields (only `title` is required):
@@ -48,14 +54,14 @@ Fields (only `title` is required):
 | message | string, ≤ 4096 | Markdown subset (**bold**, _italic_, `code`, links) |
 | priority | "low" \| "normal" \| "high" | high = failures needing action, low = noisy info; omit otherwise |
 | topic | string, ≤ 64, lowercase `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*$` | Subject for routing across apps: `payments`, `signups`, `errors`. Chats in the app follow one or more topics and show matching events from every source; the source's own chat always shows all its events. Pick a small fixed set; don't put ids in it. |
-| thread | string, 1-128 | Stable key grouping related events: `order-1042`, `user-<id>` |
+| group | string, 1-128 | Stable key folding related events into one card: `order-1042`, `user-<id>`. `thread` is the old name and still works. |
 | data | object, ≤ 16 KB JSON | 2-4 useful fields (amount, plan, country), shown on the card |
 | url | https string | Opened by the card's Open button: link to the record in the admin |
 | image | https string | Shown on the card |
 | actions | ≤ 3 BeepoAction | Buttons, see below |
 | timestamp | ISO 8601 | Defaults to receive time |
 
-Result: `Promise<SendResult>` = `{ ok: true, id, chatId, chatIds, topic, threadId, status }` or `{ ok: false, status?, error }`. Error messages name the field and the fix.
+Result: `Promise<SendResult>` = `{ ok: true, id, chatId, chatIds, topic, groupId, status }` or `{ ok: false, status?, error }`. Error messages name the field and the fix.
 
 Naming: `noun.verb_past` in lowercase: `user.signup`, `payment.succeeded`, `payment.failed`, `subscription.cancelled`, `job.failed`, `deploy.finished`.
 
@@ -123,7 +129,7 @@ Then `send()` only accepts those event names with matching `data`, action ids an
 
 ## HTTP API (without the SDK)
 
-`POST https://api.beepo.dev/v1/events`, headers `Authorization: Bearer <BEEPO_TOKEN>`, `Content-Type: application/json`, optional `Idempotency-Key`. Body = the event fields above. 202 `{ id, chat_id, chat_ids, topic, thread_id }`; 409 duplicate idempotency key (already delivered); 400 `{ error, errors: [{ field, message }] }`; 401 bad token; 429 retry after `Retry-After`.
+`POST https://api.beepo.dev/v1/events`, headers `Authorization: Bearer <BEEPO_TOKEN>`, `Content-Type: application/json`, optional `Idempotency-Key`. Body = the event fields above. 202 `{ id, chat_id, chat_ids, topic, group_id }`; 409 duplicate idempotency key (already delivered); 400 `{ error, errors: [{ field, message }] }`; 401 bad token; 429 retry after `Retry-After`.
 
 Action press: `POST <action URL>`, header `X-Beepo-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(signing secret, "<t>.<raw body>")>`, body `{ event_id, event, action_id, payload, user, timestamp }`. Reply 2xx within 10 s for success.
 
@@ -132,7 +138,7 @@ Action press: `POST <action URL>`, header `X-Beepo-Signature: t=<unix seconds>,v
 1. Install, add `BEEPO_TOKEN=` (and `BEEPO_SIGNING_SECRET=` if using buttons) to `.env.example`.
 2. Create `lib/beepo.ts` as above.
 3. Find the moments that matter (signup, payment succeeded/failed/refunded, subscription changes, order or form created, background job/cron/webhook failure, deploy finished). List them with file and line, event name and priority, and ask the owner which to add.
-4. Add `beepo.send()` calls after success, with a stable `thread` per record, a `topic` for the subject (`signups`, `payments`, `errors`) so the owner can combine apps in one chat, and a `url` to the admin page when one exists.
+4. Add `beepo.send()` calls after success, with a stable `group` per record, a `topic` for the subject (`signups`, `payments`, `errors`) so the owner can combine apps in one chat, and a `url` to the admin page when one exists.
 5. For buttons: add an action route, tell the owner its public URL to paste into Beepo → Chat settings → Action URL.
 6. Add a one-off test: `beepo.send({ event: "beepo.test", title: "<app> is connected" })` with `dryRun: false`.
-7. Summarize as a table: event, file, priority, topic, thread key, actions.
+7. Summarize as a table: event, file, priority, topic, group key, actions.
