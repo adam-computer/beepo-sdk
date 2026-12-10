@@ -41,6 +41,52 @@ await beepo.send({
 
 Beyond the fields above: `actions` (up to 3 buttons, `{ id, label, url, confirm?, style? }`), `url` and `image` (https only), and `timestamp` (ISO 8601). Use `validate(event)` to check an event without sending it.
 
+## Action buttons
+
+Each action is a button on the notification. When it's tapped (after a confirm dialog if `confirm: true`), Beepo POSTs `{ event_id, action_id, user, timestamp }` to the action's `url`, signed with your source's signing secret (in the app under Chat settings). Any 2xx reply marks the action done on the card; anything else, or no reply within 10 s, marks it failed.
+
+```ts
+beepo.send({
+  event: "payment.failed",
+  title: "Payment failed for #1042",
+  url: "https://admin.example.com/orders/1042", // "Open" link
+  actions: [
+    { id: "retry", label: "Retry", url: "https://api.example.com/beepo/actions?order=1042", style: "primary" },
+    { id: "refund", label: "Refund", url: "https://api.example.com/beepo/actions?order=1042", style: "danger", confirm: true },
+  ],
+});
+```
+
+Verify the request before acting on it. With a fetch-style `Request` (Workers, Hono, Next.js, Bun, Deno):
+
+```ts
+import { verifyActionRequest } from "@getbeepo/sdk";
+
+export async function POST(req: Request) {
+  const action = await verifyActionRequest(req, process.env.BEEPO_SIGNING_SECRET!);
+  if (!action) return new Response("bad signature", { status: 401 });
+  const order = new URL(req.url).searchParams.get("order");
+  if (action.action_id === "refund") await refund(order);
+  return Response.json({ ok: true });
+}
+```
+
+With Express or anything that gives you the raw body:
+
+```ts
+import { verifySignature } from "@getbeepo/sdk";
+
+app.post("/beepo/actions", express.text({ type: "*/*" }), async (req, res) => {
+  const ok = await verifySignature({ body: req.body, signature: req.get("x-beepo-signature"), secret: process.env.BEEPO_SIGNING_SECRET! });
+  if (!ok) return res.status(401).end();
+  const { action_id } = JSON.parse(req.body);
+  // ...
+  res.json({ ok: true });
+});
+```
+
+Signatures older than 5 minutes are rejected (`toleranceSec` to change).
+
 ## License
 
 MIT
