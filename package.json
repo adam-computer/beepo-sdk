@@ -2,24 +2,50 @@
   "name": "@getbeepo/sdk",
   "version": "0.1.0",
   "description": "Zero-dependency TypeScript client for Beepo: send events from your app to your phone",
-  "keywords": ["beepo", "notifications", "push", "webhook", "alerts"],
+  "keywords": [
+    "beepo",
+    "notifications",
+    "push",
+    "webhook",
+    "alerts"
+  ],
   "homepage": "https://beepo.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adam-computer/beepo-sdk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/adam-computer/beepo-sdk/issues"
+  },
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "LICENSE"],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "sideEffects": false,
   "scripts": {
     "build": "rm -rf dist && tsc",
     "prepublishOnly": "npm run build",
     "example": "npm run build && node examples/send.mjs"
   },
-  "engines": { "node": ">=18" },
-  "publishConfig": { "access": "public" },
-  "devDependencies": { "typescript": "^5.9.3" }
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
 }
