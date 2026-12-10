@@ -1,0 +1,137 @@
+# @getbeepo/sdk
+
+> Beepo sends push notifications about events in your app (signups, payments, failures) to the owner's phone, as cards with optional action buttons that call back into the app. This file is the complete reference for coding agents integrating the SDK. Version 0.3.
+
+Source: https://github.com/adam-computer/beepo-sdk · npm: https://www.npmjs.com/package/@getbeepo/sdk · API: https://api.beepo.dev
+
+## Rules for agents
+
+- Install `@getbeepo/sdk` with the project's package manager. It has zero dependencies and runs on Node 18+, Next.js, Cloudflare Workers, Bun and Deno (ESM; `import`, not `require`, on Node < 20.19).
+- Create the client ONCE in a single module (e.g. `lib/beepo.ts`) and import it everywhere else.
+- Secrets come from env vars only: `BEEPO_TOKEN` (sending) and `BEEPO_SIGNING_SECRET` (action buttons). Add both, empty, to `.env.example`. Never hard-code, log or commit them. The owner finds them in the Beepo app under Chat settings.
+- Call `beepo.send()` AFTER the thing succeeded (after the DB write or payment confirmation), not before.
+- `send()` never throws. Don't wrap it in try/catch. Don't `await` it in a hot request path unless you need the result; fire-and-forget is fine. In serverless (Vercel, Workers) use `await` or `waitUntil(beepo.send(...))`, otherwise the request may be cut off.
+- Never put passwords, tokens, full card numbers or other secrets in `title`, `message`, `data` or `payload`.
+- Use `dryRun: process.env.NODE_ENV !== "production"` while developing so nothing is sent.
+- Action routes must read the RAW body. Don't run a JSON body parser before `beepo.actions()`.
+
+## Setup
+
+```ts
+// lib/beepo.ts
+import { Beepo } from "@getbeepo/sdk";
+
+export const beepo = new Beepo({
+  timeoutMs: 2000,
+  dryRun: process.env.NODE_ENV !== "production",
+  onError: (e) => console.error("[beepo]", e.message),
+});
+```
+
+Options (all optional): `token` (default env BEEPO_TOKEN), `signingSecret` (default env BEEPO_SIGNING_SECRET), `baseUrl` (default env BEEPO_URL, then https://api.beepo.dev), `timeoutMs` (5000), `retries` (2, on network errors, 429, 5xx; one idempotency key so never duplicated), `dryRun` (false), `onError(err: BeepoError)`.
+
+## Sending events
+
+```ts
+import { beepo } from "@/lib/beepo";
+
+await createUser(input);
+beepo.send({ event: "user.signup", title: "New signup", message: input.email, data: { plan: "pro" }, thread: `user-${user.id}` });
+```
+
+Fields (only `title` is required):
+
+| field | type | notes |
+| --- | --- | --- |
+| title | string, 1-120 | Plain words: "New signup", "Payment failed for #1042" |
+| event | string, ≤ 64, dotted `^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$` | Stable name like `payment.failed`. Default "notification". The owner mutes and counts by it, so always set it in real integrations. |
+| message | string, ≤ 4096 | Markdown subset (**bold**, _italic_, `code`, links) |
+| priority | "low" \| "normal" \| "high" | high = failures needing action, low = noisy info; omit otherwise |
+| thread | string, 1-128 | Stable key grouping related events: `order-1042`, `user-<id>` |
+| data | object, ≤ 16 KB JSON | 2-4 useful fields (amount, plan, country), shown on the card |
+| url | https string | Opened by the card's Open button: link to the record in the admin |
+| image | https string | Shown on the card |
+| actions | ≤ 3 BeepoAction | Buttons, see below |
+| timestamp | ISO 8601 | Defaults to receive time |
+
+Result: `Promise<SendResult>` = `{ ok: true, id, chatId, threadId, status }` or `{ ok: false, status?, error }`. Error messages name the field and the fix.
+
+Naming: `noun.verb_past` in lowercase: `user.signup`, `payment.succeeded`, `payment.failed`, `subscription.cancelled`, `job.failed`, `deploy.finished`.
+
+## Action buttons
+
+A button the owner taps on the notification. Beepo then POSTs a signed request to the source's action URL (set once in the Beepo app → Chat settings → Action URL) and the card shows done or failed.
+
+```ts
+beepo.send({
+  event: "payment.failed",
+  title: `Payment failed for #${order.id}`,
+  priority: "high",
+  url: `https://admin.example.com/orders/${order.id}`,
+  actions: [
+    { id: "retry", label: "Retry", style: "primary", payload: { orderId: order.id } },
+    { id: "refund", label: "Refund", style: "danger", confirm: true, payload: { orderId: order.id } },
+  ],
+});
+```
+
+BeepoAction: `id` (string ≤ 64, any name you choose, e.g. `ban_user`), `label` (≤ 40), `payload?` (object ≤ 4 KB, echoed back on press), `confirm?` (ask before running; use for destructive actions), `style?` ("default" | "primary" | "danger"), `url?` (https; overrides the source's action URL for this button). If no action URL is set in the app and the button has no `url`, the API rejects the event with a 400 that says so.
+
+### Handling presses: one route for all buttons
+
+`beepo.actions(handlers)` verifies the X-Beepo-Signature header (HMAC-SHA256, 5 minute tolerance), then calls the handler whose key equals `action_id`. Handler argument: `{ action_id, payload, event, event_id, user, timestamp }`. Return nothing → 200 `{ ok: true }`; return an object → 200 JSON; return a Response → sent as is; throw → 500 and the card shows failed. Unknown id → 404. Bad signature → 401. Missing secret → 500 naming BEEPO_SIGNING_SECRET.
+
+Next.js App Router (`app/api/beepo/route.ts`):
+
+```ts
+import { beepo } from "@/lib/beepo";
+
+export const POST = beepo.actions({
+  retry: async ({ payload }) => { await retryPayment(payload.orderId); },
+  refund: async ({ payload }) => { await refundOrder(payload.orderId); },
+});
+```
+
+Cloudflare Workers / Bun / Deno: `if (url.pathname === "/beepo") return handler(request);` where `const handler = beepo.actions({...})`.
+
+Hono: `app.post("/beepo", (c) => handler(c.req.raw));`
+
+Express / Node http (mount BEFORE `express.json()`, or on a router without it):
+
+```ts
+app.post("/beepo/actions", beepo.actions({ refund: async ({ payload }) => refundOrder(payload.orderId) }).express);
+```
+
+Custom routing: `const action = await beepo.verify(request)` returns the body or null (bad signature). Low level: `verifySignature({ body: rawBody, signature: headerValue, secret })`.
+
+Handlers should be idempotent (the owner may tap twice) and finish within 10 seconds; enqueue long work and return.
+
+## Typed events (optional, recommended in TypeScript)
+
+```ts
+type Events = { "user.signup": { plan: string }; "payment.failed": { amount: number } };
+type Actions = { refund: { orderId: string }; retry: { orderId: string } };
+export const beepo = new Beepo<Events, Actions>({ timeoutMs: 2000 });
+```
+
+Then `send()` only accepts those event names with matching `data`, action ids and payloads are checked, and `actions()` handlers get typed `payload`.
+
+## Other exports
+
+`validate(event): string[]` (problems, empty if valid; no network), `BeepoError` (`message`, `status`, `details`), `SIGNATURE_HEADER`, `DEFAULT_BASE_URL`, types `BeepoEvent`, `BeepoAction`, `BeepoOptions`, `SendResult`, `ActionRequest`, `ActionHandler`. Deprecated 0.2 names still work: `createNotifier()`, `verifyActionRequest()`, `Notify*` types.
+
+## HTTP API (without the SDK)
+
+`POST https://api.beepo.dev/v1/events`, headers `Authorization: Bearer <BEEPO_TOKEN>`, `Content-Type: application/json`, optional `Idempotency-Key`. Body = the event fields above. 202 `{ id, chat_id, thread_id }`; 409 duplicate idempotency key (already delivered); 400 `{ error, errors: [{ field, message }] }`; 401 bad token; 429 retry after `Retry-After`.
+
+Action press: `POST <action URL>`, header `X-Beepo-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(signing secret, "<t>.<raw body>")>`, body `{ event_id, event, action_id, payload, user, timestamp }`. Reply 2xx within 10 s for success.
+
+## Integration checklist
+
+1. Install, add `BEEPO_TOKEN=` (and `BEEPO_SIGNING_SECRET=` if using buttons) to `.env.example`.
+2. Create `lib/beepo.ts` as above.
+3. Find the moments that matter (signup, payment succeeded/failed/refunded, subscription changes, order or form created, background job/cron/webhook failure, deploy finished). List them with file and line, event name and priority, and ask the owner which to add.
+4. Add `beepo.send()` calls after success, with a stable `thread` per record and a `url` to the admin page when one exists.
+5. For buttons: add an action route, tell the owner its public URL to paste into Beepo → Chat settings → Action URL.
+6. Add a one-off test: `beepo.send({ event: "beepo.test", title: "<app> is connected" })` with `dryRun: false`.
+7. Summarize as a table: event, file, priority, thread key, actions.
