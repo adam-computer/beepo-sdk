@@ -30,11 +30,22 @@ beepo.send({ title: "New signup", data: { plan: "pro" } });
 | `event` | default `"notification"` | Dotted name like `order.paid`, used for muting and counters |
 | `message` | | Body text (markdown subset), ≤ 4 KB |
 | `priority` | `low` \| `normal` \| `high` | `high` for things that need action |
+| `topic` | | Routes by subject, e.g. `payments`, `signups`. See [Topics](#topics) |
 | `thread` | | Groups related events into one conversation, e.g. `order-1042` |
 | `data` | | Key/value fields shown on the card, ≤ 16 KB |
 | `url` | https | Opened by the card's **Open** button |
 | `image` | https | Shown on the card |
 | `actions` | ≤ 3 | Buttons, see below |
+
+## Topics
+
+Every source has its own chat with all of its events. Add a `topic` to also route an event by subject, across apps:
+
+```ts
+beepo.send({ event: "user.signup", topic: "signups", title: "New signup" });
+```
+
+In the app, make a chat that follows one or more topics (for example **Signups**, or **Money** following `payments` and `refunds`). It shows events with those topics from all your sources. A source's chat can follow topics too. Each chat has its own name, mute and push rules; an event that shows in several chats pushes once. Action buttons still go to the action URL of the source that sent the event.
 
 ## Action buttons
 

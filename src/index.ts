@@ -45,6 +45,12 @@ export interface BeepoEvent<Name extends string = string, Data = Record<string, 
   message?: string;
   /** "high" for failures that need action, "low" for noisy info. Omit for normal. */
   priority?: Priority;
+  /**
+   * Routes the event by subject, e.g. "payments", "signups", "errors". Besides the source's own chat
+   * (which shows all of its events), the event shows in every chat that follows this topic, from any
+   * of your sources. Chats can follow several topics. Lowercase letters, digits, - _ and dots, ≤ 64 chars.
+   */
+  topic?: string;
   /** Groups related events into one conversation, e.g. "order-1042". ≤ 128 chars. */
   thread?: string;
   /** Key/value fields shown on the card, e.g. { amount: 250000, plan: "pro" }. ≤ 16 KB. Never put secrets here. */
@@ -89,7 +95,11 @@ export interface BeepoOptions {
 export interface SendResult {
   ok: boolean;
   id?: string;
+  /** The source's chat. */
   chatId?: string;
+  /** Every chat the event shows in: the source's chat plus chats following its topic. */
+  chatIds?: string[];
+  topic?: string | null;
   threadId?: string | null;
   status?: number;
   error?: string;
@@ -139,6 +149,7 @@ export class BeepoError extends Error {
 // Validation
 // ---------------------------------------------------------------------------
 
+const TOPIC_RE = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*$/;
 const EVENT_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 const size = (v: unknown) => JSON.stringify(v)?.length ?? 0;
 
@@ -151,6 +162,8 @@ export function validate(e: BeepoEvent<string, any, any>): string[] {
   if (typeof e.title !== "string" || !e.title || e.title.length > 120) errs.push("title: required string, 1 to 120 chars");
   if (e.message != null && (typeof e.message !== "string" || e.message.length > 4096)) errs.push("message: string, ≤ 4096 chars");
   if (e.priority != null && !["low", "normal", "high"].includes(e.priority)) errs.push(`priority: "low" | "normal" | "high"`);
+  if (e.topic != null && (typeof e.topic !== "string" || !TOPIC_RE.test(e.topic.trim().toLowerCase()) || e.topic.length > 64))
+    errs.push(`topic: a name like "payments" or "billing.refunds" (letters, digits, - _ and dots), ≤ 64 chars; got ${JSON.stringify(e.topic)}`);
   if (e.thread != null && (typeof e.thread !== "string" || !e.thread || e.thread.length > 128)) errs.push("thread: string, 1 to 128 chars");
   if (e.data != null && (typeof e.data !== "object" || Array.isArray(e.data))) errs.push("data: must be a plain object");
   else if (e.data != null && size(e.data) > 16 * 1024) errs.push("data: ≤ 16 KB as JSON");
@@ -296,7 +309,15 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
         });
         const body: any = await res.json().catch(() => ({}));
         if (res.status === 202 || res.status === 409)
-          return { ok: true, id: body.id, chatId: body.chat_id, threadId: body.thread_id, status: res.status };
+          return {
+            ok: true,
+            id: body.id,
+            chatId: body.chat_id,
+            ...(body.chat_ids ? { chatIds: body.chat_ids } : {}),
+            ...(body.topic !== undefined ? { topic: body.topic } : {}),
+            threadId: body.thread_id,
+            status: res.status,
+          };
         const detail = Array.isArray(body.errors) && body.errors.length
           ? `: ${body.errors.map((x: any) => `${x.field || "body"}: ${x.message}`).join("; ")}`
           : "";

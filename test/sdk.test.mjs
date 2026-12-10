@@ -105,3 +105,23 @@ test("verifySignature: rejects tampered bodies", async () => {
   assert.equal(await verifySignature({ body, signature: sign(body), secret }), true);
   assert.equal(await verifySignature({ body: body + " ", signature: sign(body), secret }), false);
 });
+
+test("validate: topic", () => {
+  assert.deepEqual(validate({ title: "x", topic: "payments" }), []);
+  assert.deepEqual(validate({ title: "x", topic: "Billing.Refunds" }), []);
+  assert.match(validate({ title: "x", topic: "has space" }).join(), /topic/);
+});
+
+test("send: returns every chat the event landed in", async () => {
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (_u, init) => {
+    assert.equal(JSON.parse(init.body).topic, "payments");
+    return new Response(JSON.stringify({ id: "ev1", chat_id: "c1", chat_ids: ["c2", "c1"], topic: "payments", thread_id: null }), { status: 202 });
+  };
+  try {
+    const r = await new Beepo({ token: "ntf_x" }).send({ title: "Paid", topic: "payments" });
+    assert.deepEqual(r, { ok: true, id: "ev1", chatId: "c1", chatIds: ["c2", "c1"], topic: "payments", threadId: null, status: 202 });
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
