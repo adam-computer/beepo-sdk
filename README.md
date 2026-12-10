@@ -8,8 +8,8 @@ npm i @getbeepo/sdk
 
 ```bash
 # .env (both are in the Beepo app: create a chat, then Chat settings)
-BEEPO_TOKEN=ntf_...             # sends events
-BEEPO_SIGNING_SECRET=whsec_...  # only needed if you use action buttons
+BEEPO_TOKEN=beepo_tk_...         # sends events
+BEEPO_SIGNING_SECRET=beepo_sk_... # only needed if you use action buttons
 ```
 
 ## Send an event

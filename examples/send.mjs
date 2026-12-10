@@ -1,4 +1,4 @@
-// BEEPO_TOKEN=ntf_... npm run example   (BEEPO_URL overrides https://api.beepo.dev)
+// BEEPO_TOKEN=beepo_tk_... npm run example   (BEEPO_URL overrides https://api.beepo.dev)
 import { Beepo } from "../dist/index.js";
 
 const beepo = new Beepo({ onError: (e) => console.error("beepo failed:", e.message) });

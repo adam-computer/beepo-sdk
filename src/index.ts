@@ -89,7 +89,7 @@ export type SendInput<E extends EventMap = EventMap, A extends ActionMap = Actio
   : { [K in keyof E & string]: BeepoEvent<K, E[K], ActionsOf<A>> & { event: K } }[keyof E & string];
 
 export interface BeepoOptions {
-  /** Source token (ntf_...). Defaults to process.env.BEEPO_TOKEN. */
+  /** Source token (beepo_tk_..., older tokens ntf_...). Defaults to process.env.BEEPO_TOKEN. */
   token?: string;
   /** Verifies action requests. Defaults to process.env.BEEPO_SIGNING_SECRET. Found in the app under Chat settings. */
   signingSecret?: string;
