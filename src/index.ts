@@ -45,7 +45,18 @@ export interface BeepoEvent<Name extends string = string, Data = Record<string, 
   message?: string;
   /** "high" for failures that need action, "low" for noisy info. Omit for normal. */
   priority?: Priority;
-  /** Groups related events into one conversation, e.g. "order-1042". ≤ 128 chars. */
+  /**
+   * Routes the event by subject, e.g. "payments", "signups", "errors". Besides the source's own chat
+   * (which shows all of its events), the event shows in every chat that follows this topic, from any
+   * of your sources. Chats can follow several topics. Lowercase letters, digits, - _ and dots, ≤ 64 chars.
+   */
+  topic?: string;
+  /**
+   * Stable key that groups related events into one card, e.g. "order-1042": the chat shows the latest
+   * event and you tap it to see them all. ≤ 128 chars. Omit and each event is its own card.
+   */
+  group?: string;
+  /** @deprecated Renamed to `group`. Still works. */
   thread?: string;
   /** Key/value fields shown on the card, e.g. { amount: 250000, plan: "pro" }. ≤ 16 KB. Never put secrets here. */
   data?: Data;
@@ -62,6 +73,15 @@ export interface BeepoEvent<Name extends string = string, Data = Record<string, 
 type ActionsOf<A extends ActionMap> = string extends keyof A
   ? BeepoAction
   : { [K in keyof A & string]: BeepoAction<K, A[K]> }[keyof A & string];
+
+/** Fields `beepo.topic()` can preset for every event it sends. */
+export type TopicDefaults = Pick<BeepoEvent, "group" | "priority" | "url" | "image">;
+
+/** A sender with a preset topic (and optional group etc.). Fields passed to send() win over the presets. */
+export interface TopicSender<E extends EventMap = EventMap, A extends ActionMap = ActionMap> {
+  readonly topic: string;
+  send(event: SendInput<E, A> | string): Promise<SendResult>;
+}
 
 /** What `send()` accepts, narrowed by the Beepo generics when you provide them. */
 export type SendInput<E extends EventMap = EventMap, A extends ActionMap = ActionMap> = string extends keyof E
@@ -89,7 +109,14 @@ export interface BeepoOptions {
 export interface SendResult {
   ok: boolean;
   id?: string;
+  /** The source's chat. */
   chatId?: string;
+  /** Every chat the event shows in: the source's chat plus chats following its topic. */
+  chatIds?: string[];
+  topic?: string | null;
+  /** Id of the event's group, when it has one. */
+  groupId?: string | null;
+  /** @deprecated Same as groupId. */
   threadId?: string | null;
   status?: number;
   error?: string;
@@ -139,6 +166,7 @@ export class BeepoError extends Error {
 // Validation
 // ---------------------------------------------------------------------------
 
+const TOPIC_RE = /^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*$/;
 const EVENT_RE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/;
 const size = (v: unknown) => JSON.stringify(v)?.length ?? 0;
 
@@ -151,7 +179,10 @@ export function validate(e: BeepoEvent<string, any, any>): string[] {
   if (typeof e.title !== "string" || !e.title || e.title.length > 120) errs.push("title: required string, 1 to 120 chars");
   if (e.message != null && (typeof e.message !== "string" || e.message.length > 4096)) errs.push("message: string, ≤ 4096 chars");
   if (e.priority != null && !["low", "normal", "high"].includes(e.priority)) errs.push(`priority: "low" | "normal" | "high"`);
-  if (e.thread != null && (typeof e.thread !== "string" || !e.thread || e.thread.length > 128)) errs.push("thread: string, 1 to 128 chars");
+  if (e.topic != null && (typeof e.topic !== "string" || !TOPIC_RE.test(e.topic.trim().toLowerCase()) || e.topic.length > 64))
+    errs.push(`topic: a name like "payments" or "billing.refunds" (letters, digits, - _ and dots), ≤ 64 chars; got ${JSON.stringify(e.topic)}`);
+  for (const k of ["group", "thread"] as const)
+    if (e[k] != null && (typeof e[k] !== "string" || !e[k] || e[k]!.length > 128)) errs.push(`${k}: string, 1 to 128 chars`);
   if (e.data != null && (typeof e.data !== "object" || Array.isArray(e.data))) errs.push("data: must be a plain object");
   else if (e.data != null && size(e.data) > 16 * 1024) errs.push("data: ≤ 16 KB as JSON");
   for (const k of ["url", "image"] as const)
@@ -186,6 +217,14 @@ async function subtle(): Promise<SubtleCrypto> {
  * Low-level check of an X-Beepo-Signature header. Prefer `beepo.actions()` or `beepo.verify()`.
  * Pass the raw body exactly as received. False on a bad, missing or stale (> toleranceSec, default 300) signature.
  */
+/** String shorthand becomes { title }; the deprecated `thread` becomes `group`. */
+function normalize<T>(input: T | string): T {
+  if (typeof input === "string") return { title: input } as T;
+  if (!input || typeof input !== "object") return input as T;
+  const { thread, ...rest } = input as any;
+  return (thread != null && rest.group == null ? { ...rest, group: thread } : rest) as T;
+}
+
 export async function verifySignature(opts: {
   body: string;
   signature: string | null | undefined;
@@ -263,9 +302,29 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
    * so it's safe to call without await (fire-and-forget) right after the thing happened.
    *
    * @example
-   * beepo.send({ event: "user.signup", title: "New signup", data: { plan: "pro" } });
+   * beepo.send("New signup");
+   * beepo.send({ event: "user.signup", title: "New signup", topic: "signups", data: { plan: "pro" } });
    */
-  async send(event: SendInput<E, A>): Promise<SendResult> {
+  /**
+   * A sender that presets `topic` (and optionally `group`, `priority`, `url`, `image`) on every event.
+   *
+   * @example
+   * const orders = beepo.topic("orders", { group: `order-${id}` });
+   * await orders.send({ title: "Order placed" });
+   * await orders.send({ title: "Payment failed", priority: "high" }); // same card
+   */
+  topic(topic: string, defaults: TopicDefaults = {}): TopicSender<E, A> {
+    return {
+      topic,
+      send: (input) => {
+        const e = normalize(input);
+        return this.send({ ...defaults, topic, ...e } as SendInput<E, A>);
+      },
+    };
+  }
+
+  async send(input: SendInput<E, A> | string): Promise<SendResult> {
+    const event = normalize(input);
     const fail = (err: BeepoError): SendResult => {
       this.report(err);
       return { ok: false, status: err.status, error: err.message };
@@ -296,7 +355,16 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
         });
         const body: any = await res.json().catch(() => ({}));
         if (res.status === 202 || res.status === 409)
-          return { ok: true, id: body.id, chatId: body.chat_id, threadId: body.thread_id, status: res.status };
+          return {
+            ok: true,
+            id: body.id,
+            chatId: body.chat_id,
+            ...(body.chat_ids ? { chatIds: body.chat_ids } : {}),
+            ...(body.topic !== undefined ? { topic: body.topic } : {}),
+            groupId: body.group_id ?? body.thread_id,
+            threadId: body.group_id ?? body.thread_id,
+            status: res.status,
+          };
         const detail = Array.isArray(body.errors) && body.errors.length
           ? `: ${body.errors.map((x: any) => `${x.field || "body"}: ${x.message}`).join("; ")}`
           : "";

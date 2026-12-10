@@ -9,7 +9,7 @@ console.log(
     event: "order.paid",
     title: `New order #${n}`,
     message: "Paid with **QRIS**",
-    thread: `order-${n}`,
+    group: `order-${n}`,
     data: { amount: 250000, currency: "IDR", items: 3 },
     actions: [{ id: "refund", label: "Refund", style: "danger", confirm: true, payload: { order: n } }],
   }),

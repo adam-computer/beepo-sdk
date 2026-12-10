@@ -20,6 +20,7 @@ import { Beepo } from "@getbeepo/sdk";
 export const beepo = new Beepo(); // reads BEEPO_TOKEN from the environment
 
 beepo.send({ title: "New signup", data: { plan: "pro" } });
+beepo.send("Deploy finished"); // a plain string is the title
 ```
 
 `send()` never throws, so you can fire and forget it right after the thing happened. It resolves to `{ ok: true, id }` or `{ ok: false, error }`, and failures also go to `onError`. Retries reuse one idempotency key, so an event is never posted twice.
@@ -30,11 +31,30 @@ beepo.send({ title: "New signup", data: { plan: "pro" } });
 | `event` | default `"notification"` | Dotted name like `order.paid`, used for muting and counters |
 | `message` | | Body text (markdown subset), ≤ 4 KB |
 | `priority` | `low` \| `normal` \| `high` | `high` for things that need action |
-| `thread` | | Groups related events into one conversation, e.g. `order-1042` |
+| `topic` | | Routes by subject, e.g. `payments`, `signups`. See [Topics](#topics) |
+| `group` | | Stable key that folds related events into one card, e.g. `order-1042` (was `thread`, which still works) |
 | `data` | | Key/value fields shown on the card, ≤ 16 KB |
 | `url` | https | Opened by the card's **Open** button |
 | `image` | https | Shown on the card |
 | `actions` | ≤ 3 | Buttons, see below |
+
+## Topics
+
+Every source has its own chat with all of its events. Add a `topic` to also route an event by subject, across apps:
+
+```ts
+beepo.send({ event: "user.signup", topic: "signups", title: "New signup" });
+```
+
+Or preset the topic (and a group) once:
+
+```ts
+const orders = beepo.topic("orders", { group: `order-${order.id}` });
+await orders.send({ title: "Order placed" });
+await orders.send({ title: "Payment failed", priority: "high" }); // same card
+```
+
+Without a topic, an event shows only in its source's chat. In the app, make a chat that follows one or more topics (for example **Signups**, or **Money** following `payments` and `refunds`). It shows events with those topics from all your sources. A source's chat can follow topics too. Each chat has its own name, mute and push rules; an event that shows in several chats pushes once. Action buttons still go to the action URL of the source that sent the event.
 
 ## Action buttons
 
