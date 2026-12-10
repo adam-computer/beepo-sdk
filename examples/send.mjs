@@ -1,14 +1,12 @@
-// NOTIFY_URL=https://api.beepo.dev NOTIFY_TOKEN=ntf_... npm run example
+// BEEPO_TOKEN=ntf_... npm run example   (BEEPO_URL overrides https://api.beepo.dev)
 import { createNotifier } from "../dist/index.js";
 
-const notify = createNotifier({
-  baseUrl: process.env.NOTIFY_URL,
-  token: process.env.NOTIFY_TOKEN,
-  onError: (e) => console.error("notify failed:", e.message, e.details ?? ""),
+const beepo = createNotifier({
+  onError: (e) => console.error("beepo failed:", e.message, e.details ?? ""),
 });
 
 const n = Math.floor(1000 + Math.random() * 9000);
-const res = await notify.send({
+const res = await beepo.send({
   event: "order.paid",
   title: `New order #${n}`,
   message: "Paid with **QRIS**",
