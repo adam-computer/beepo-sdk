@@ -1,7 +1,9 @@
 /**
- * notify: a tiny zero-dependency client for the Notifier ingest API.
+ * @getbeepo/sdk: a tiny zero-dependency client for the Beepo ingest API.
  * Works anywhere with a global fetch: Node 18+, Cloudflare Workers, Bun, Deno.
  */
+
+export const DEFAULT_BASE_URL = "https://api.beepo.dev";
 
 export type Priority = "low" | "normal" | "high";
 
@@ -33,9 +35,10 @@ export interface NotifyEvent {
 }
 
 export interface NotifyOptions {
-  token: string;
-  /** Your Worker URL, e.g. https://api.beepo.dev */
-  baseUrl: string;
+  /** Source token (ntf_...). Defaults to process.env.BEEPO_TOKEN. */
+  token?: string;
+  /** API base URL. Defaults to process.env.BEEPO_URL, then https://api.beepo.dev. */
+  baseUrl?: string;
   timeoutMs?: number;
   retries?: number;
   /** Validate and log instead of sending. */
@@ -88,8 +91,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const uuid = () =>
   globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
-export function createNotifier(opts: NotifyOptions) {
-  const base = opts.baseUrl.replace(/\/+$/, "");
+const env = (k: string): string | undefined => (globalThis as any).process?.env?.[k] || undefined;
+
+export function createNotifier(opts: NotifyOptions = {}) {
+  const base = (opts.baseUrl ?? env("BEEPO_URL") ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const token = opts.token ?? env("BEEPO_TOKEN");
   const timeoutMs = opts.timeoutMs ?? 5000;
   const retries = opts.retries ?? 2;
 
@@ -105,10 +111,10 @@ export function createNotifier(opts: NotifyOptions) {
     const errs = validate(event);
     if (errs.length) return fail(new NotifyError(`invalid event: ${errs.join("; ")}`, 400, errs));
     if (opts.dryRun) {
-      console.log("[notify dry-run]", JSON.stringify(event));
+      console.log("[beepo dry-run]", JSON.stringify(event));
       return { ok: true };
     }
-    if (!opts.token) return fail(new NotifyError("missing token"));
+    if (!token) return fail(new NotifyError("missing token"));
 
     const idempotencyKey = uuid(); // same key on every retry, so retries never double-post
     let last: NotifyError = new NotifyError("not sent");
@@ -120,7 +126,7 @@ export function createNotifier(opts: NotifyOptions) {
         const res = await fetch(`${base}/v1/events`, {
           method: "POST",
           headers: {
-            authorization: `Bearer ${opts.token}`,
+            authorization: `Bearer ${token}`,
             "content-type": "application/json",
             "idempotency-key": idempotencyKey,
           },
