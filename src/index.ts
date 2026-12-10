@@ -156,3 +156,63 @@ export function createNotifier(opts: NotifyOptions = {}) {
 }
 
 export default createNotifier;
+
+/** Body that Beepo POSTs to an action's url when its button is tapped. */
+export interface ActionPayload {
+  event_id: string;
+  action_id: string;
+  user: string;
+  /** Unix seconds, as a string. */
+  timestamp: string;
+}
+
+export const SIGNATURE_HEADER = "x-beepo-signature";
+
+const toHex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+async function subtle(): Promise<SubtleCrypto> {
+  if (globalThis.crypto?.subtle) return globalThis.crypto.subtle;
+  const id = "node:crypto"; // Node 18 has no global WebCrypto; variable keeps bundlers and tsc from resolving it
+  const m: any = await import(/* @vite-ignore */ /* webpackIgnore: true */ id);
+  return m.webcrypto.subtle;
+}
+
+/**
+ * Checks the x-beepo-signature header of an action request.
+ * Pass the raw request body exactly as received (not re-serialized JSON).
+ * Resolves to false on a bad or missing signature, or one older than toleranceSec (default 300).
+ */
+export async function verifySignature(opts: {
+  body: string;
+  signature: string | null | undefined;
+  secret: string;
+  toleranceSec?: number;
+}): Promise<boolean> {
+  const parts = Object.fromEntries(
+    String(opts.signature ?? "")
+      .split(",")
+      .map((p) => p.trim().split("=") as [string, string]),
+  );
+  const t = Number(parts.t);
+  const v1 = parts.v1;
+  if (!t || !v1 || !opts.secret) return false;
+  if (Math.abs(Date.now() / 1000 - t) > (opts.toleranceSec ?? 300)) return false;
+  const s = await subtle();
+  const enc = new TextEncoder();
+  const key = await s.importKey("raw", enc.encode(opts.secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const expected = toHex(await s.sign("HMAC", key, enc.encode(`${parts.t}.${opts.body}`)));
+  if (expected.length !== v1.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ v1.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * Verifies a fetch-style Request (Workers, Bun, Deno, Hono, Next route handlers)
+ * and returns its parsed payload, or null if the signature is invalid.
+ */
+export async function verifyActionRequest(req: Request, secret: string, toleranceSec?: number): Promise<ActionPayload | null> {
+  const body = await req.text();
+  const ok = await verifySignature({ body, signature: req.headers.get(SIGNATURE_HEADER), secret, toleranceSec });
+  return ok ? (JSON.parse(body) as ActionPayload) : null;
+}
