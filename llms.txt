@@ -8,7 +8,7 @@ Source: https://github.com/adam-computer/beepo-sdk · npm: https://www.npmjs.com
 
 - Install `@getbeepo/sdk` with the project's package manager. It has zero dependencies and runs on Node 18+, Next.js, Cloudflare Workers, Bun and Deno (ESM; `import`, not `require`, on Node < 20.19).
 - Create the client ONCE in a single module (e.g. `lib/beepo.ts`) and import it everywhere else.
-- Secrets come from env vars only: `BEEPO_TOKEN` (sending) and `BEEPO_SIGNING_SECRET` (action buttons). Add both, empty, to `.env.example`. Never hard-code, log or commit them. The owner finds them in the Beepo app under Chat settings.
+- Secrets come from env vars only: `BEEPO_TOKEN` (sending) and `BEEPO_SIGNING_SECRET` (action buttons). Add both, empty, to `.env.example`. Never hard-code, log or commit them. The owner finds them in the Beepo app under Chat settings. Tokens start with `beepo_tk_` and signing secrets with `beepo_sk_` (older ones: `ntf_` and `whsec_`, still valid).
 - Call `beepo.send()` AFTER the thing succeeded (after the DB write or payment confirmation), not before.
 - `send()` never throws. Don't wrap it in try/catch. Don't `await` it in a hot request path unless you need the result; fire-and-forget is fine. In serverless (Vercel, Workers) use `await` or `waitUntil(beepo.send(...))`, otherwise the request may be cut off.
 - Never put passwords, tokens, full card numbers or other secrets in `title`, `message`, `data` or `payload`.

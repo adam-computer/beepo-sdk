@@ -5,7 +5,7 @@ import { createHmac } from "node:crypto";
 import http from "node:http";
 import { Beepo, validate, verifySignature } from "../dist/index.js";
 
-const secret = "whsec_test";
+const secret = "beepo_sk_test";
 const sign = (body, ts = Math.floor(Date.now() / 1000)) =>
   `t=${ts},v1=${createHmac("sha256", secret).update(`${ts}.${body}`).digest("hex")}`;
 const pressBody = (action_id, payload = { order: 1042 }) =>
@@ -37,10 +37,10 @@ test("send: posts to the API with bearer token and idempotency key", async () =>
     return new Response(JSON.stringify({ id: "ev1", chat_id: "c1", thread_id: null }), { status: 202 });
   };
   try {
-    const r = await new Beepo({ token: "ntf_x" }).send({ title: "x", actions: [{ id: "refund", label: "Refund", payload: { order: 1 } }] });
+    const r = await new Beepo({ token: "beepo_tk_x" }).send({ title: "x", actions: [{ id: "refund", label: "Refund", payload: { order: 1 } }] });
     assert.deepEqual(r, { ok: true, id: "ev1", chatId: "c1", groupId: null, threadId: null, status: 202 });
     assert.equal(got.url, "https://api.beepo.dev/v1/events");
-    assert.equal(got.init.headers.authorization, "Bearer ntf_x");
+    assert.equal(got.init.headers.authorization, "Bearer beepo_tk_x");
     assert.ok(got.init.headers["idempotency-key"]);
   } finally {
     globalThis.fetch = orig;
@@ -119,7 +119,7 @@ test("send: returns every chat the event landed in", async () => {
     return new Response(JSON.stringify({ id: "ev1", chat_id: "c1", chat_ids: ["c2", "c1"], topic: "payments", thread_id: null }), { status: 202 });
   };
   try {
-    const r = await new Beepo({ token: "ntf_x" }).send({ title: "Paid", topic: "payments" });
+    const r = await new Beepo({ token: "beepo_tk_x" }).send({ title: "Paid", topic: "payments" });
     assert.deepEqual(r, { ok: true, id: "ev1", chatId: "c1", chatIds: ["c2", "c1"], topic: "payments", groupId: null, threadId: null, status: 202 });
   } finally {
     globalThis.fetch = orig;
@@ -134,7 +134,7 @@ test("send: string shorthand, beepo.topic() presets, thread becomes group", asyn
     return new Response(JSON.stringify({ id: "e", chat_id: "c", group_id: "g" }), { status: 202 });
   };
   try {
-    const b = new Beepo({ token: "ntf_x" });
+    const b = new Beepo({ token: "beepo_tk_x" });
     assert.equal((await b.send("Deploy finished")).groupId, "g");
     const orders = b.topic("orders", { group: "order-1" });
     await orders.send({ title: "Placed" });
