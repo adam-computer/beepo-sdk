@@ -122,7 +122,7 @@ Then `send()` only accepts those event names with matching `data`, action ids an
 
 ## HTTP API (without the SDK)
 
-`POST https://api.beepo.dev/v1/events`, headers `Authorization: Bearer <BEEPO_TOKEN>`, `Content-Type: application/json`, optional `Idempotency-Key`. Body = the event fields above. 202 `{ id, chat_id, thread_id }`; 409 duplicate idempotency key (already delivered); 400 `{ error, errors: [{ field, message }] }`; 401 bad token; 429 retry after `Retry-After`.
+`POST https://api.beepo.dev/v1/events`, headers `Authorization: Bearer <BEEPO_TOKEN>`, `Content-Type: application/json`, optional `Idempotency-Key`. Body = the event fields above. 202 `{ id, chat_id, thread_id }`; 409 duplicate idempotency key (already delivered); 400 `{ error, errors: [{ field, message }] }`; 401 bad token; 423 the source is paused in the app (resume it on its page under Sources; not retried); 429 retry after `Retry-After`.
 
 Action press: `POST <action URL>`, header `X-Beepo-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(signing secret, "<t>.<raw body>")>`, body `{ event_id, event, action_id, payload, user, timestamp }`. Reply 2xx within 10 s for success.
 
