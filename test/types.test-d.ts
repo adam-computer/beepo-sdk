@@ -25,3 +25,11 @@ beepo.actions({ nope: () => {} });
 const loose = new Beepo();
 loose.send({ title: "Hi" });
 loose.actions({ anything: ({ payload }) => payload?.x });
+
+// String shorthand and topic senders.
+loose.send("Deploy finished");
+beepo.topic("orders", { group: "order-1" }).send({ event: "order.paid", title: "Paid", data: { amount: 1 } });
+// @ts-expect-error topic senders keep the event typing
+beepo.topic("orders").send({ event: "order.typo", title: "x" });
+// @ts-expect-error topic() presets only group/priority/url/image
+beepo.topic("orders", { title: "x" });
