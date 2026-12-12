@@ -2,6 +2,8 @@
 
 Send events from your app to your phone with [Beepo](https://beepo.dev), and handle the buttons you tap. Zero dependencies, fully typed, works anywhere with `fetch` (Node 18+, Next.js, Cloudflare Workers, Bun, Deno).
 
+**Docs:** [docs.beepo.dev](https://docs.beepo.dev) · [Quickstart](https://docs.beepo.dev/quickstart) · [SDK reference](https://docs.beepo.dev/sdk) · [HTTP API](https://docs.beepo.dev/api)
+
 ```bash
 npm i @getbeepo/sdk
 ```
