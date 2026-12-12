@@ -151,6 +151,21 @@ export interface ActionsRoute {
   express: (req: any, res: any) => Promise<void>;
 }
 
+/** The chat's preset line icons. Any single emoji or an https:// picture URL works too. */
+export type ChatIconPreset = "cart" | "card" | "user" | "rocket" | "alert" | "box" | "mail" | "chart" | "bell" | "code" | "calendar" | "heart";
+
+/** setChat(): the source's own chat. Leave a field out to keep it. */
+export interface ChatSettings {
+  /** 1 to 60 chars. Also renames the source. */
+  name?: string;
+  /** A preset, one emoji ("🛒"), an https:// URL of a PNG/JPEG/WebP ≤ 1 MB, or null for automatic. */
+  icon?: ChatIconPreset | (string & {}) | null;
+}
+
+export type SetChatResult =
+  | { ok: true; chat?: { id: string; name: string; icon: string | null } }
+  | { ok: false; status?: number; error: string };
+
 export class BeepoError extends Error {
   status?: number;
   details?: unknown;
@@ -383,6 +398,52 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
       }
     }
     return fail(last);
+  }
+
+  /**
+   * Names and brands this source's own chat. `icon` is a preset ("cart", "rocket"…), one emoji
+   * ("🛒"), an https:// URL of a PNG/JPEG/WebP of at most 1 MB (copied once; square works best),
+   * or null for automatic. Never throws: resolves to { ok: false, error } like send().
+   *
+   * @example
+   * await beepo.setChat({ name: "Deploys", icon: "🚀" });
+   */
+  async setChat(chat: ChatSettings): Promise<SetChatResult> {
+    const fail = (err: BeepoError): SetChatResult => {
+      this.report(err);
+      return { ok: false, status: err.status, error: err.message };
+    };
+    const errs: string[] = [];
+    if (chat.name != null && (typeof chat.name !== "string" || !chat.name.trim() || chat.name.length > 60)) errs.push("name: string, 1 to 60 chars");
+    if (chat.icon != null && (typeof chat.icon !== "string" || !chat.icon || chat.icon.length > 2048 || chat.icon.startsWith("http://")))
+      errs.push(`icon: a preset name ("cart"), one emoji ("🛒"), an https:// picture URL, or null`);
+    if (chat.name === undefined && chat.icon === undefined) errs.push("pass name and/or icon");
+    if (errs.length) return fail(new BeepoError(`invalid chat settings: ${errs.join("; ")}`, 400, errs));
+    if (this.opts.dryRun) {
+      console.log("[beepo dry-run] setChat", JSON.stringify(chat));
+      return { ok: true };
+    }
+    const token = this.token;
+    if (!token) return fail(new BeepoError("missing token: set BEEPO_TOKEN or pass { token } to new Beepo()"));
+    const ctrl = new AbortController();
+    // A picture URL is fetched by the server, so allow a little more than one event takes.
+    const timer = setTimeout(() => ctrl.abort(), Math.max(this.opts.timeoutMs ?? 5000, 10_000));
+    try {
+      const res = await fetch(`${this.base}/v1/chat`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify(chat),
+        signal: ctrl.signal,
+      });
+      const body: any = await res.json().catch(() => ({}));
+      if (res.ok) return { ok: true, chat: body.chat };
+      const detail = Array.isArray(body.errors) && body.errors.length ? `: ${body.errors.map((x: any) => `${x.field || "body"}: ${x.message}`).join("; ")}` : "";
+      return fail(new BeepoError(`${body.error ?? `HTTP ${res.status}`}${detail}`, res.status, body.errors));
+    } catch (e) {
+      return fail(new BeepoError(`network error: ${(e as Error).message}`));
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**

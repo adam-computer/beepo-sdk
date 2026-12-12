@@ -152,3 +152,29 @@ test("send: string shorthand, beepo.topic() presets, thread becomes group", asyn
     globalThis.fetch = orig;
   }
 });
+
+test("setChat: PATCHes /v1/chat with the token; bad input and server errors resolve", async () => {
+  const orig = globalThis.fetch;
+  let got;
+  globalThis.fetch = async (url, init) => {
+    got = { url, init };
+    return new Response(JSON.stringify({ chat: { id: "c1", name: "Deploys", icon: "🚀" } }), { status: 200 });
+  };
+  try {
+    const r = await new Beepo({ token: "beepo_tk_x" }).setChat({ name: "Deploys", icon: "🚀" });
+    assert.deepEqual(r, { ok: true, chat: { id: "c1", name: "Deploys", icon: "🚀" } });
+    assert.equal(got.url, "https://api.beepo.dev/v1/chat");
+    assert.equal(got.init.method, "PATCH");
+    assert.equal(got.init.headers.authorization, "Bearer beepo_tk_x");
+    assert.deepEqual(JSON.parse(got.init.body), { name: "Deploys", icon: "🚀" });
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: "invalid chat settings", errors: [{ field: "icon", message: "nope" }] }), { status: 400 });
+    const bad = await new Beepo({ token: "beepo_tk_x" }).setChat({ icon: "banana" });
+    assert.equal(bad.ok, false);
+    assert.match(bad.error, /icon: nope/);
+  } finally {
+    globalThis.fetch = orig;
+  }
+  assert.equal((await new Beepo({ token: "t" }).setChat({ icon: "http://x.dev/a.png" })).ok, false);
+  assert.equal((await new Beepo({ token: "t" }).setChat({})).ok, false);
+  assert.deepEqual(await new Beepo({ dryRun: true }).setChat({ icon: null }), { ok: true });
+});

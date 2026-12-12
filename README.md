@@ -56,6 +56,16 @@ await orders.send({ title: "Payment failed", priority: "high" }); // same card
 
 Without a topic, an event shows only in its source's chat. In the app, make a chat that follows one or more topics (for example **Signups**, or **Money** following `payments` and `refunds`). It shows events with those topics from all your sources. A source's chat can follow topics too. Each chat has its own name, mute and push rules; an event that shows in several chats pushes once. Action buttons still go to the action URL of the source that sent the event.
 
+## Chat name and icon
+
+Give the source's chat a name and an icon from your code: a preset (`cart`, `rocket`, `alert`…), one emoji, or an https URL of a square PNG, JPEG or WebP (≤ 1 MB; copied once). `null` goes back to automatic.
+
+```ts
+await beepo.setChat({ name: "Deploys", icon: "🚀" });
+```
+
+Like `send()`, it never throws and resolves to `{ ok: true }` or `{ ok: false, error }`.
+
 ## Action buttons
 
 Add buttons with any id you like. When you tap one, Beepo POSTs a signed request to your **action URL** (set once per source in the app, under Chat settings) with the action's `payload`.

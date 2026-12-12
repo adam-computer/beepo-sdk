@@ -123,9 +123,13 @@ export const beepo = new Beepo<Events, Actions>({ timeoutMs: 2000 });
 
 Then `send()` only accepts those event names with matching `data`, action ids and payloads are checked, and `actions()` handlers get typed `payload`.
 
+## Chat name and icon
+
+`await beepo.setChat({ name?, icon? })` sets the source's own chat. `icon`: a preset (`cart`, `card`, `user`, `rocket`, `alert`, `box`, `mail`, `chart`, `bell`, `code`, `calendar`, `heart`), exactly one emoji (`"🛒"`), an `https://` URL of a PNG/JPEG/WebP ≤ 1 MB (the server copies it once; square works best), or `null` for automatic (picked from the chat name). Call it once at setup, not per event. Never throws: `{ ok: true, chat }` or `{ ok: false, error }`. HTTP: `PATCH /v1/chat` with the same bearer token, JSON `{ name?, icon? }`; 200 `{ chat: { id, name, icon } }`, 400 `{ error, errors }`.
+
 ## Other exports
 
-`validate(event): string[]` (problems, empty if valid; no network), `BeepoError` (`message`, `status`, `details`), `SIGNATURE_HEADER`, `DEFAULT_BASE_URL`, types `BeepoEvent`, `BeepoAction`, `BeepoOptions`, `SendResult`, `ActionRequest`, `ActionHandler`. Deprecated 0.2 names still work: `createNotifier()`, `verifyActionRequest()`, `Notify*` types.
+`validate(event): string[]` (problems, empty if valid; no network), `setChat()` (above), `BeepoError` (`message`, `status`, `details`), `SIGNATURE_HEADER`, `DEFAULT_BASE_URL`, types `BeepoEvent`, `BeepoAction`, `BeepoOptions`, `SendResult`, `ChatSettings`, `SetChatResult`, `ChatIconPreset`, `ActionRequest`, `ActionHandler`. Deprecated 0.2 names still work: `createNotifier()`, `verifyActionRequest()`, `Notify*` types.
 
 ## HTTP API (without the SDK)
 
