@@ -101,6 +101,39 @@ app.post("/beepo/actions", beepo.actions({ refund: async ({ payload }) => refund
 
 A handler gets `{ action_id, payload, event, event_id, user, timestamp }`. Return nothing (or an object, or a `Response`) for success; throw to mark the action failed on the card. Unknown ids get a 404 and bad signatures a 401. A button can still set its own `url` to override the action URL.
 
+## Errors
+
+Error alerts without the Sentry setup. `sendError()` takes anything that was thrown and sends a card with the name, message, a readable stack and the cause chain. Secrets, card numbers and emails are hidden before anything leaves your app. Repeats of the same error fold into one card ("×50") and one push.
+
+```ts
+try {
+  await chargeCard(order);
+} catch (err) {
+  await beepo.sendError(err, { title: `Charge failed for #${order.id}`, data: { order: order.id } });
+  throw err;
+}
+```
+
+Defaults: event `error.<name>` (e.g. `error.type_error`), title `TypeError: message`, priority `high`, group `err-<fingerprint>`, no topic. Any option `send()` takes overrides them, plus `fingerprint` (your own grouping key), `handled`, `scrub` (`false`, `{ emails: false }` or a function) and `dev`.
+
+Catch what nobody caught:
+
+```ts
+beepo.captureErrors(); // Node: uncaughtException + unhandledRejection, then the process still exits
+
+export default beepo.wrap({ fetch, scheduled }); // Cloudflare Workers: reports with waitUntil, then rethrows
+
+app.use(beepo.express()); // Express error middleware, after your routes
+
+// Next.js instrumentation.ts
+export const onRequestError = (err: unknown) => beepo.sendError(err, { handled: false });
+
+// Hono
+app.onError((err, c) => { c.executionCtx.waitUntil(beepo.sendError(err)); return c.text("Internal error", 500); });
+```
+
+`sendError()` sends nothing when the environment is `development` (pass `dev: true` to test it), and isn't retried on 429, so a crash loop can't amplify. Server-side only for now: your token is a secret, so don't ship it to a browser or mobile app.
+
 ## Typed events (optional)
 
 ```ts
@@ -125,6 +158,8 @@ beepo.actions({ refund: ({ payload }) => refundOrder(payload.order) });   // pay
 | `retries` | `2` | On network errors, 429 and 5xx |
 | `dryRun` | `false` | Validate and log instead of sending |
 | `onError` | | Called with a `BeepoError` on any failure |
+| `environment` | `BEEPO_ENV`, then `NODE_ENV` | Added to every event; cards show a chip when it isn't production |
+| `release` | `BEEPO_RELEASE`, then `VERCEL_GIT_COMMIT_SHA`, `CF_PAGES_COMMIT_SHA`, `GITHUB_SHA` | Added to every event; error cards show "first seen in" |
 
 Also exported: `validate(event)` returns a list of problems without sending, `beepo.verify(req)` verifies a request for custom routing, and `verifySignature({ body, signature, secret })` is the low-level check.
 

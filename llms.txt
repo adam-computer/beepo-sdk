@@ -1,6 +1,6 @@
 # @getbeepo/sdk
 
-> Beepo sends push notifications about events in your app (signups, payments, failures) to the owner's phone, as cards with optional action buttons that call back into the app. This file is the complete reference for coding agents integrating the SDK. Version 0.3.
+> Beepo sends push notifications about events in your app (signups, payments, failures) to the owner's phone, as cards with optional action buttons that call back into the app. This file is the complete reference for coding agents integrating the SDK. Version 0.6.
 
 Source: https://github.com/adam-computer/beepo-sdk · npm: https://www.npmjs.com/package/@getbeepo/sdk · API: https://api.beepo.dev
 
@@ -14,6 +14,8 @@ Source: https://github.com/adam-computer/beepo-sdk · npm: https://www.npmjs.com
 - Never put passwords, tokens, full card numbers or other secrets in `title`, `message`, `data` or `payload`.
 - Use `dryRun: process.env.NODE_ENV !== "production"` while developing so nothing is sent.
 - Action routes must read the RAW body. Don't run a JSON body parser before `beepo.actions()`.
+- After a `catch` that ends in a failure the owner should know about, call `beepo.sendError(err, { title, data })` and then rethrow or handle as before. Don't replace existing logging; add to it. Don't call it for expected errors (validation, 404s).
+- Set up `captureErrors()` (Node) or `beepo.wrap()` (Workers) once, so errors nobody caught are reported too. Server-side only: never ship `BEEPO_TOKEN` to a browser or mobile app.
 
 ## Setup
 
@@ -28,7 +30,7 @@ export const beepo = new Beepo({
 });
 ```
 
-Options (all optional): `token` (default env BEEPO_TOKEN), `signingSecret` (default env BEEPO_SIGNING_SECRET), `baseUrl` (default env BEEPO_URL, then https://api.beepo.dev), `timeoutMs` (5000), `retries` (2, on network errors, 429, 5xx; one idempotency key so never duplicated), `dryRun` (false), `onError(err: BeepoError)`.
+Options (all optional): `token` (default env BEEPO_TOKEN), `signingSecret` (default env BEEPO_SIGNING_SECRET), `baseUrl` (default env BEEPO_URL, then https://api.beepo.dev), `timeoutMs` (5000), `retries` (2, on network errors, 429, 5xx; one idempotency key so never duplicated), `dryRun` (false), `onError(err: BeepoError)`, `environment` (env BEEPO_ENV, then NODE_ENV), `release` (env BEEPO_RELEASE, then CI commit vars).
 
 ## Sending events
 
@@ -60,6 +62,8 @@ Fields (only `title` is required):
 | image | https string | Shown on the card |
 | actions | ≤ 3 BeepoAction | Buttons, see below |
 | timestamp | ISO 8601 | Defaults to receive time |
+| environment | string ≤ 32 | Defaults to the client's environment; a chip shows on cards when it isn't production |
+| release | string ≤ 32 | Defaults to the client's release (commit) |
 
 Result: `Promise<SendResult>` = `{ ok: true, id, chatId, chatIds, topic, groupId, status }` or `{ ok: false, status?, error }`. Error messages name the field and the fix.
 
@@ -113,6 +117,43 @@ Custom routing: `const action = await beepo.verify(request)` returns the body or
 
 Handlers should be idempotent (the owner may tap twice) and finish within 10 seconds; enqueue long work and return.
 
+## Errors
+
+`beepo.sendError(thrown, options?)` sends anything that was thrown (Error, string, object, Response, ErrorEvent) as an error card: name, message, readable stack, cause chain (`error.cause`, AggregateError). It never throws and resolves to `SendResult` plus `fingerprint` (and `skipped: "development" | "repeat" | "loop"` when nothing was sent).
+
+```ts
+try {
+  await chargeCard(order);
+} catch (err) {
+  await beepo.sendError(err, { title: `Charge failed for #${order.id}`, data: { order: order.id }, url: adminUrl });
+  throw err;
+}
+// With a topic, so it also shows in the billing chat:
+billing.sendError(err); // where billing = beepo.topic("billing")
+```
+
+Defaults (each overridable with the same option): `event` = `error.<snake name>` (`error.type_error`), `title` = `"<name>: <message>"` (120 chars), `message` = the error message, `priority` = `"high"`, `group` = `err-<fingerprint>`, no `topic`. Options: everything `send()` takes, plus `fingerprint` (your grouping key, ≤ 64), `handled` (default true), `scrub` (default on; `false`, `{ emails: false }` or `(text) => text`), `dev` (send even in development).
+
+Behaviour: secrets (token shapes, `password`/`token`/`secret` keys, passwords in database URLs, Luhn-valid card numbers, emails, home folder names) are hidden before sending. Stacks are trimmed to 8 KB (first 40 + last 5 lines) with the project root removed. The same fingerprint (name + message with numbers/ids replaced + top own frame, no line numbers) within 2 s is counted locally; the server folds repeats within 10 minutes into one card ("×50") and one push. Nothing is sent when the environment is `development`. Not retried on 429.
+
+Uncaught errors, framework recipes:
+
+```ts
+beepo.captureErrors(); // Node, once at startup: uncaughtException + unhandledRejection; the process still exits with code 1
+
+export default beepo.wrap({ async fetch(req, env, ctx) { ... }, async scheduled(c, env, ctx) { ... } }); // Workers: reports via ctx.waitUntil, rethrows; reads BEEPO_TOKEN/BEEPO_ENV/BEEPO_RELEASE from env
+
+app.use(beepo.express()); // Express: after the routes, before your own error handler
+
+export const onRequestError = (err: unknown) => beepo.sendError(err, { handled: false }); // Next.js instrumentation.ts
+
+app.onError((err, c) => { c.executionCtx.waitUntil(beepo.sendError(err)); return c.text("Internal error", 500); }); // Hono
+```
+
+Environment and release: every event (send() too) carries `environment` (option, `BEEPO_ENV`, then `NODE_ENV`) and `release` (option, `BEEPO_RELEASE`, then `VERCEL_GIT_COMMIT_SHA`, `CF_PAGES_COMMIT_SHA`, `GITHUB_SHA`, 12 chars). Both ≤ 32 chars; both also settable per event.
+
+HTTP without the SDK: add `"error": { "name", "message", "stack"?, "code"?, "props"?, "causes"?: [{ "name", "message", "stack"? }], "fingerprint", "handled", "runtime"?, "repeat"? }` to the event body (≤ 24 KB; stack ≤ 16 KB; fingerprint ≤ 64). Omit `fingerprint` and the server computes one.
+
 ## Typed events (optional, recommended in TypeScript)
 
 ```ts
@@ -129,7 +170,7 @@ Then `send()` only accepts those event names with matching `data`, action ids an
 
 ## Other exports
 
-`validate(event): string[]` (problems, empty if valid; no network), `setChat()` (above), `BeepoError` (`message`, `status`, `details`), `SIGNATURE_HEADER`, `DEFAULT_BASE_URL`, types `BeepoEvent`, `BeepoAction`, `BeepoOptions`, `SendResult`, `ChatSettings`, `SetChatResult`, `ChatIconPreset`, `ActionRequest`, `ActionHandler`. Deprecated 0.2 names still work: `createNotifier()`, `verifyActionRequest()`, `Notify*` types.
+`validate(event): string[]` (problems, empty if valid; no network), `sendError()`, `captureErrors()`, `wrap()`, `express()` (above), helpers `toErrorInfo(thrown)`, `scrubText()`, `scrubValue()`, `parseStack()`, `errorFingerprint()`, `setChat()` (above), `BeepoError` (`message`, `status`, `details`), `SIGNATURE_HEADER`, `DEFAULT_BASE_URL`, types `BeepoEvent`, `BeepoAction`, `BeepoOptions`, `SendResult`, `ChatSettings`, `SetChatResult`, `ChatIconPreset`, `ActionRequest`, `ActionHandler`. Deprecated 0.2 names still work: `createNotifier()`, `verifyActionRequest()`, `Notify*` types.
 
 ## HTTP API (without the SDK)
 
@@ -144,5 +185,6 @@ Action press: `POST <action URL>`, header `X-Beepo-Signature: t=<unix seconds>,v
 3. Find the moments that matter (signup, payment succeeded/failed/refunded, subscription changes, order or form created, background job/cron/webhook failure, deploy finished). List them with file and line, event name and priority, and ask the owner which to add.
 4. Add `beepo.send()` calls after success, with a stable `group` per record, a `topic` for the subject (`signups`, `payments`, `errors`) so the owner can combine apps in one chat, and a `url` to the admin page when one exists.
 5. For buttons: add an action route, tell the owner its public URL to paste into Beepo → Chat settings → Action URL.
-6. Add a one-off test: `beepo.send({ event: "beepo.test", title: "<app> is connected" })` with `dryRun: false`.
-7. Summarize as a table: event, file, priority, topic, group key, actions.
+6. Add `captureErrors()` at startup (Node) or wrap the Worker export with `beepo.wrap()`, and `sendError(err, …)` in the catch blocks of payments, webhooks and background jobs.
+7. Add a one-off test: `beepo.send({ event: "beepo.test", title: "<app> is connected" })` with `dryRun: false`.
+8. Summarize as a table: event, file, priority, topic, group key, actions.

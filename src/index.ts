@@ -68,6 +68,12 @@ export interface BeepoEvent<Name extends string = string, Data = Record<string, 
   image?: string;
   /** ISO 8601. Defaults to when Beepo receives it. */
   timestamp?: string;
+  /** "production", "staging"… Defaults to the client's environment (BEEPO_ENV, then NODE_ENV). Cards show a chip when it isn't production. ≤ 32 chars. */
+  environment?: string;
+  /** Version or commit, e.g. "a1b2c3d". Defaults to the client's release (BEEPO_RELEASE, then common CI commit vars). ≤ 32 chars. */
+  release?: string;
+  /** Set by sendError(): name, message, stack, causes. Old app versions show title and message only. */
+  error?: ErrorInfo;
 }
 
 type ActionsOf<A extends ActionMap> = string extends keyof A
@@ -81,6 +87,8 @@ export type TopicDefaults = Pick<BeepoEvent, "group" | "priority" | "url" | "ima
 export interface TopicSender<E extends EventMap = EventMap, A extends ActionMap = ActionMap> {
   readonly topic: string;
   send(event: SendInput<E, A> | string): Promise<SendResult>;
+  /** sendError() with this topic (and the presets). */
+  sendError(thrown: unknown, options?: SendErrorOptions): Promise<SendErrorResult>;
 }
 
 /** What `send()` accepts, narrowed by the Beepo generics when you provide them. */
@@ -103,6 +111,10 @@ export interface BeepoOptions {
   dryRun?: boolean;
   /** Called on any send or action-handler failure. send() never throws, so log here. */
   onError?: (err: BeepoError) => void;
+  /** Added to every event. Default env BEEPO_ENV, then NODE_ENV. sendError() sends nothing in "development" unless { dev: true }. */
+  environment?: string;
+  /** Added to every event. Default env BEEPO_RELEASE, then VERCEL_GIT_COMMIT_SHA, CF_PAGES_COMMIT_SHA, GITHUB_SHA (first 12 chars). */
+  release?: string;
 }
 
 /** What send() resolves to. Check `ok`; it never throws. */
@@ -202,6 +214,14 @@ export function validate(e: BeepoEvent<string, any, any>): string[] {
   else if (e.data != null && size(e.data) > 16 * 1024) errs.push("data: ≤ 16 KB as JSON");
   for (const k of ["url", "image"] as const)
     if (e[k] != null && !String(e[k]).startsWith("https://")) errs.push(`${k}: must start with https://`);
+  for (const k of ["environment", "release"] as const)
+    if (e[k] != null && (typeof e[k] !== "string" || !e[k] || e[k]!.length > 32)) errs.push(`${k}: string, 1 to 32 chars`);
+  if (e.error != null) {
+    const x = e.error;
+    if (typeof x !== "object" || typeof x.name !== "string" || typeof x.message !== "string" || typeof x.fingerprint !== "string")
+      errs.push("error: object with name, message and fingerprint (use sendError() to build it)");
+    else if (size(x) > 24 * 1024) errs.push("error: ≤ 24 KB as JSON");
+  }
   if (e.actions != null) {
     if (!Array.isArray(e.actions) || e.actions.length > 3) errs.push("actions: array of at most 3 buttons");
     else
@@ -266,6 +286,270 @@ export async function verifySignature(opts: {
 }
 
 // ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/** One error in a cause chain. */
+export interface ErrorCause {
+  name: string;
+  message: string;
+  stack?: string;
+}
+
+/** The `error` field on an event: what sendError() sends. Other languages can post it over HTTP. */
+export interface ErrorInfo extends ErrorCause {
+  /** `err.code` when it is a string or number, e.g. "ECONNRESET". */
+  code?: string;
+  /** Other own fields of the error (status, detail…), scrubbed, ≤ 2 KB. */
+  props?: Record<string, unknown>;
+  /** error.cause chain (or an AggregateError's errors), up to 5. */
+  causes?: ErrorCause[];
+  /** Groups repeats: same fingerprint = same error. ≤ 64 chars. */
+  fingerprint: string;
+  /** false when caught by captureErrors() or wrap() (nobody handled it). */
+  handled: boolean;
+  /** e.g. "node 22.11.0", "workerd", "bun 1.2.0". */
+  runtime?: string;
+  /** How many times it happened since the last send (the SDK counts repeats within 2 s itself). */
+  repeat?: number;
+}
+
+/** Scrubbing for sendError(): `false` turns it off; a function adds your own rule after the built-in ones. */
+export type ScrubOption = boolean | { emails?: boolean } | ((text: string) => string);
+
+/** Options for sendError(). Everything send() takes, plus error-only options. Every field is optional. */
+export interface SendErrorOptions extends Partial<Omit<BeepoEvent, "thread">> {
+  /** Your own key for grouping repeats, e.g. "charge-failed". Default: computed from name, message and your top frame. */
+  fingerprint?: string;
+  /** Default true. captureErrors() and wrap() send false. */
+  handled?: boolean;
+  /** Hides secrets, card numbers and emails before sending (default on). `{ emails: false }` keeps emails. */
+  scrub?: ScrubOption;
+  /** Send even when the environment is "development". Default false. */
+  dev?: boolean;
+}
+
+export interface SendErrorResult extends SendResult {
+  fingerprint?: string;
+  /** Why nothing was sent: "development" (silent in dev), "repeat" (counted locally, sent with the next one), "loop" (sendError called from inside sendError). */
+  skipped?: "development" | "repeat" | "loop";
+}
+
+const HIDDEN = "[hidden]";
+const SECRET_KEY = /(secret|token|passw(or)?d|^pwd$|api[-_]?key|^auth$|authorization|cookie|signature|private[-_]?key|credential|card[-_]?(number|num|no)$|^pan$|^cvc$|^cvv$|iban|^ssn$)/i;
+const EMAIL_KEY = /e[-_]?mail(_address)?$/i;
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const TOKENS: RegExp[] = [
+  /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{8,}\b/g,
+  /\bwhsec_[A-Za-z0-9]{8,}\b/g,
+  /\bbeepo_(?:tk|sk)_[A-Za-z0-9_-]{8,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\bsk-(?:ant-)?[A-Za-z0-9_-]{16,}\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi,
+];
+const DB_URL = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi;
+const CARD = /\b\d(?:[ -]?\d){12,18}\b/g;
+const HOME = /(\/(?:Users|home)\/)[^/\s]+\//g;
+
+function luhn(digits: string): boolean {
+  let sum = 0;
+  let dbl = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let d = digits.charCodeAt(i) - 48;
+    if (dbl && (d *= 2) > 9) d -= 9;
+    sum += d;
+    dbl = !dbl;
+  }
+  return sum % 10 === 0;
+}
+
+/** Hides token shapes, passwords in URLs, Luhn-valid card numbers, emails (unless `emails: false`) and home folder names in text. */
+export function scrubText(s: string, opts: { emails?: boolean } = {}): string {
+  let out = s;
+  for (const re of TOKENS) out = out.replace(re, HIDDEN);
+  out = out.replace(DB_URL, `$1${HIDDEN}@`);
+  if (opts.emails !== false) out = out.replace(EMAIL, HIDDEN);
+  out = out.replace(CARD, (m) => {
+    const d = m.replace(/\D/g, "");
+    return d.length >= 13 && d.length <= 19 && luhn(d) ? HIDDEN : m;
+  });
+  return out.replace(HOME, "~/");
+}
+
+/** Deep copy with secret keys hidden and every string passed through scrubText(). */
+export function scrubValue(v: unknown, opts: { emails?: boolean } = {}, key?: string, depth = 0): unknown {
+  const empty = v === null || v === undefined || v === "";
+  if (key && !empty && (SECRET_KEY.test(key) || (opts.emails !== false && EMAIL_KEY.test(key)))) return HIDDEN;
+  if (typeof v === "string") return scrubText(v, opts);
+  if (depth > 6) return "[…]";
+  if (Array.isArray(v)) return v.map((x) => scrubValue(x, opts, undefined, depth + 1));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scrubValue(x, opts, k, depth + 1)]));
+  return v;
+}
+
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const snake = (s: string) =>
+  s.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase().slice(0, 58) || "error";
+
+/** Where the code runs, for the card's runtime chip. */
+export function runtimeName(): string | undefined {
+  const g = globalThis as any;
+  if (g.Bun?.version) return `bun ${g.Bun.version}`;
+  if (g.Deno?.version?.deno) return `deno ${g.Deno.version.deno}`;
+  if (g.navigator?.userAgent === "Cloudflare-Workers") return "workerd";
+  if (g.process?.versions?.node) return `node ${g.process.versions.node}`;
+  return undefined;
+}
+
+/** Trims a stack: drops the project root and file://, keeps the first 40 and last 5 lines, ≤ 8 KB. */
+export function trimStack(stack: string | undefined, max = 8 * 1024): string | undefined {
+  if (!stack) return undefined;
+  let s = stack.replace(/file:\/\//g, "");
+  let cwd: string | undefined;
+  try {
+    cwd = (globalThis as any).process?.cwd?.();
+  } catch {}
+  if (cwd && cwd.length > 1) s = s.split(cwd.endsWith("/") ? cwd : `${cwd}/`).join("");
+  let lines = s.split("\n");
+  if (lines.length > 46) lines = [...lines.slice(0, 40), `    … ${lines.length - 45} more lines`, ...lines.slice(-5)];
+  s = lines.join("\n");
+  while (s.length > max && lines.length > 2) {
+    lines.splice(lines.length - 2, 1);
+    s = lines.join("\n");
+  }
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+/** A stack frame: function name (may be empty) and file without line or column. */
+export interface StackFrame {
+  fn: string;
+  file: string;
+  line?: number;
+  col?: number;
+  raw: string;
+}
+
+const V8_FRAME = /^\s*at (?:(?:async )?(.+?) \()?(.+?):(\d+):(\d+)\)?\s*$/;
+const JSC_FRAME = /^\s*(.*?)@(.+?):(\d+):(\d+)\s*$/;
+
+/** Parses V8 (`at fn (file:1:2)`) and JavaScriptCore/Firefox (`fn@file:1:2`) stack lines. Lines it can't read are skipped. */
+export function parseStack(stack: string | undefined): StackFrame[] {
+  if (!stack) return [];
+  const out: StackFrame[] = [];
+  for (const raw of stack.split("\n")) {
+    const m = V8_FRAME.exec(raw) ?? JSC_FRAME.exec(raw);
+    if (m) out.push({ fn: m[1] ?? "", file: m[2], line: Number(m[3]), col: Number(m[4]), raw: raw.trim() });
+  }
+  return out;
+}
+
+/** True for frames from your own code: not node_modules, node:/internal, the runtime or this SDK. */
+export const isOwnFrame = (f: StackFrame) =>
+  !/node_modules|^node:|^internal\/|^native$|<anonymous>|@getbeepo\/sdk|beepo-sdk\/dist|\[native code\]/.test(f.file);
+
+/** Replaces numbers, ids, UUIDs, hex and quoted values with ?, so "user 42 not found" and "user 43 not found" group together. */
+export const normalizeMessage = (m: string) =>
+  m
+    .replace(/(["'`]).*?\1/g, "?")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "?")
+    .replace(/\b(?:0x)?[0-9a-f]{8,}\b/gi, "?")
+    .replace(/\d+/g, "?")
+    .slice(0, 500);
+
+/** First 16 hex chars of SHA-256 over name, normalized message and the top own frame (function@file, no line). */
+export async function errorFingerprint(e: Pick<ErrorInfo, "name" | "message" | "stack">): Promise<string> {
+  const top = parseStack(e.stack).find(isOwnFrame);
+  const file = top?.file.replace(/^.*\/(?=[^/]+$)/, "") ?? "";
+  const input = `${e.name}|${normalizeMessage(e.message)}|${top ? `${top.fn}@${file}` : ""}`;
+  const s = await subtle();
+  return toHex(await s.digest("SHA-256", new TextEncoder().encode(input))).slice(0, 16);
+}
+
+const SKIP_PROPS = new Set(["name", "message", "stack", "cause", "errors", "code"]);
+
+function causeOf(v: unknown, scrub: (s: string) => string): ErrorCause {
+  const i = describe(v, scrub, 0);
+  return { name: i.name, message: i.message, ...(i.stack ? { stack: cut(i.stack, 4096) } : {}) };
+}
+
+function describe(v: unknown, scrub: (s: string) => string, depth: number): Omit<ErrorInfo, "fingerprint" | "handled"> & { captured?: boolean } {
+  const g = globalThis as any;
+  if (v instanceof Error || (v && typeof v === "object" && typeof (v as any).message === "string" && typeof (v as any).name === "string" && !(g.Event && v instanceof g.Event))) {
+    const e = v as Error & { code?: unknown; cause?: unknown; errors?: unknown[] };
+    const info: Omit<ErrorInfo, "fingerprint" | "handled"> = {
+      name: cut(String(e.name || "Error"), 120),
+      message: cut(scrub(String(e.message ?? "")), 2000),
+      ...(e.stack ? { stack: trimStack(scrub(String(e.stack))) } : {}),
+    };
+    if (typeof e.code === "string" || typeof e.code === "number") info.code = cut(String(e.code), 64);
+    const props: Record<string, unknown> = {};
+    for (const k of Object.keys(e)) if (!SKIP_PROPS.has(k)) props[k] = (e as any)[k];
+    if (Object.keys(props).length) {
+      let json = "";
+      try {
+        json = JSON.stringify(props);
+      } catch {}
+      if (json && json.length <= 2048) info.props = JSON.parse(json);
+      else if (json) info.props = { note: "props over 2 KB left out" };
+    }
+    if (depth === 0) {
+      const causes: ErrorCause[] = [];
+      if (Array.isArray(e.errors)) for (const x of e.errors.slice(0, 5)) causes.push({ ...causeOf(x, scrub), name: `${causeOf(x, scrub).name} (one of ${e.errors.length})` });
+      let c = e.cause;
+      while (c !== undefined && c !== null && causes.length < 5) {
+        causes.push(causeOf(c, scrub));
+        c = (c as any)?.cause;
+      }
+      if (causes.length) info.causes = causes;
+    }
+    return info;
+  }
+  if (g.Event && v instanceof g.Event) {
+    const ev = v as any;
+    const inner = ev.error ?? undefined;
+    const msg = ev.message || inner?.message || `${ev.type || "error"} event`;
+    const info: Omit<ErrorInfo, "fingerprint" | "handled"> = { name: ev.constructor?.name || "Event", message: cut(scrub(String(msg)), 2000) };
+    if (inner && depth === 0) info.causes = [causeOf(inner, scrub)];
+    return info;
+  }
+  if (g.Response && v instanceof g.Response) {
+    const r = v as Response;
+    let path = "";
+    try {
+      path = r.url ? new URL(r.url).pathname : "";
+    } catch {}
+    return { name: "HTTPError", message: `HTTP ${r.status} ${r.statusText}${path ? ` ${path}` : ""}`.trim() };
+  }
+  const here = new Error().stack?.split("\n").slice(1).filter((l) => !/@getbeepo\/sdk|beepo-sdk\/dist|beepo-sdk\/src/.test(l)).join("\n");
+  if (typeof v === "string") return { name: "Error", message: cut(scrub(v), 2000), stack: trimStack(here), captured: true };
+  if (v && typeof v === "object") {
+    let json = "";
+    try {
+      json = JSON.stringify(scrubValue(v));
+    } catch {
+      json = String(v);
+    }
+    return { name: "Error", message: cut(json, 1024), stack: trimStack(here), captured: true };
+  }
+  return { name: "Error", message: `${String(v)} was thrown`, stack: trimStack(here), captured: true };
+}
+
+/** Turns anything that was thrown into the `error` field, scrubbed and trimmed. */
+export async function toErrorInfo(thrown: unknown, opts: { scrub?: ScrubOption; handled?: boolean; fingerprint?: string } = {}): Promise<ErrorInfo> {
+  const sc = opts.scrub ?? true;
+  const base = sc === false ? (s: string) => s : (s: string) => scrubText(s, typeof sc === "object" ? sc : {});
+  const scrub = typeof sc === "function" ? (s: string) => sc(base(s)) : base;
+  const { captured, ...info } = describe(thrown, scrub, 0);
+  if (info.props && sc !== false) info.props = scrubValue(info.props, typeof sc === "object" ? sc : {}) as Record<string, unknown>;
+  if (captured && info.stack) info.stack = `(captured where sendError() was called, not thrown)\n${info.stack}`;
+  const fingerprint = cut(opts.fingerprint ?? (await errorFingerprint(info)), 64);
+  return { ...info, fingerprint, handled: opts.handled ?? true, runtime: runtimeName() };
+}
+
+// ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
 
@@ -297,6 +581,22 @@ const json = (body: unknown, status = 200) =>
 export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMap> {
   constructor(private readonly opts: BeepoOptions = {}) {}
 
+  /** Repeats of one fingerprint within 2 s, counted here and sent with the next occurrence. */
+  private recent = new Map<string, { until: number; extra: number }>();
+  /** Set while onError runs, so sendError() called from onError can't loop. */
+  private reporting = false;
+
+  /** The environment added to every event: option, then BEEPO_ENV, then NODE_ENV. */
+  get environment(): string | undefined {
+    const v = this.opts.environment ?? env("BEEPO_ENV") ?? env("NODE_ENV");
+    return v ? v.slice(0, 32) : undefined;
+  }
+  /** The release added to every event: option, then BEEPO_RELEASE, then CI commit vars (first 12 chars). */
+  get release(): string | undefined {
+    const v = this.opts.release ?? env("BEEPO_RELEASE") ?? (env("VERCEL_GIT_COMMIT_SHA") ?? env("CF_PAGES_COMMIT_SHA") ?? env("GITHUB_SHA"))?.slice(0, 12);
+    return v ? v.slice(0, 32) : undefined;
+  }
+
   private get token() {
     return this.opts.token ?? env("BEEPO_TOKEN");
   }
@@ -307,9 +607,14 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
     return (this.opts.baseUrl ?? env("BEEPO_URL") ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
   }
   private report(err: BeepoError) {
+    if (this.reporting) return;
+    this.reporting = true;
     try {
       this.opts.onError?.(err);
-    } catch {}
+    } catch {
+    } finally {
+      this.reporting = false;
+    }
   }
 
   /**
@@ -335,11 +640,25 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
         const e = normalize(input);
         return this.send({ ...defaults, topic, ...e } as SendInput<E, A>);
       },
+      sendError: (thrown, options = {}) => this.sendError(thrown, { ...defaults, topic, ...options }),
     };
   }
 
   async send(input: SendInput<E, A> | string): Promise<SendResult> {
-    const event = normalize(input);
+    return this.post(normalize(input) as BeepoEvent<string, any, any>, { retry429: true });
+  }
+
+  private async post(
+    input: BeepoEvent<string, any, any>,
+    o: { retry429: boolean; token?: string; environment?: string; release?: string },
+  ): Promise<SendResult> {
+    const environment = o.environment ?? this.environment;
+    const release = o.release ?? this.release;
+    const event = {
+      ...(environment ? { environment } : {}),
+      ...(release ? { release } : {}),
+      ...input,
+    };
     const fail = (err: BeepoError): SendResult => {
       this.report(err);
       return { ok: false, status: err.status, error: err.message };
@@ -350,7 +669,7 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
       console.log("[beepo dry-run]", JSON.stringify(event));
       return { ok: true };
     }
-    const token = this.token;
+    const token = o.token ?? this.token;
     if (!token) return fail(new BeepoError("missing token: set BEEPO_TOKEN or pass { token } to new Beepo()"));
 
     const retries = this.opts.retries ?? 2;
@@ -386,6 +705,7 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
         last = new BeepoError(`${body.error ?? `HTTP ${res.status}`}${detail}`, res.status, body.errors);
         if (res.status === 401) last.message += " (check BEEPO_TOKEN; rotate it in the app if lost)";
         if (res.status === 429) {
+          if (!o.retry429) break;
           const ra = Number(res.headers.get("retry-after"));
           if (ra > 0) await sleep(Math.min(ra, 10) * 1000);
           continue;
@@ -398,6 +718,214 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
       }
     }
     return fail(last);
+  }
+
+  /**
+   * Sends an error: anything that was thrown becomes a card with name, message, readable stack and
+   * cause chain. Secrets, card numbers and emails are hidden first. Repeats of the same error fold
+   * into one card ("×50") and one push. Never throws. Sends nothing when the environment is
+   * "development" (pass `dev: true` to send anyway). Not retried on 429, so a crash loop can't amplify.
+   *
+   * Defaults: event `error.<name>` (e.g. error.type_error), title "TypeError: message", priority high,
+   * group `err-<fingerprint>`, no topic. Every one can be overridden.
+   *
+   * @example
+   * try {
+   *   await chargeCard(order);
+   * } catch (err) {
+   *   await beepo.sendError(err, { title: `Charge failed for #${order.id}`, data: { order: order.id } });
+   *   throw err;
+   * }
+   */
+  async sendError(thrown: unknown, options: SendErrorOptions = {}): Promise<SendErrorResult> {
+    return this.errorWith(thrown, options, {});
+  }
+
+  private async errorWith(
+    thrown: unknown,
+    options: SendErrorOptions,
+    o: { token?: string; environment?: string; release?: string },
+  ): Promise<SendErrorResult> {
+    if (this.reporting) return { ok: true, skipped: "loop" };
+    try {
+      const { fingerprint: fp, handled, scrub, dev, ...rest } = options;
+      const environment = rest.environment ?? o.environment ?? this.environment;
+      if (environment === "development" && !dev) return { ok: true, skipped: "development" };
+      const info = await toErrorInfo(thrown, { scrub, handled, fingerprint: fp });
+      const now = Date.now();
+      const seen = this.recent.get(info.fingerprint);
+      if (seen && now < seen.until) {
+        seen.extra++;
+        return { ok: true, skipped: "repeat", fingerprint: info.fingerprint };
+      }
+      if (this.recent.size > 200) this.recent.clear();
+      this.recent.set(info.fingerprint, { until: now + 2000, extra: 0 });
+      if (seen?.extra) info.repeat = 1 + seen.extra;
+      const title = cut(info.message ? `${info.name}: ${info.message.replace(/\s+/g, " ")}` : info.name, 120);
+      const event: BeepoEvent<string, any, any> = {
+        event: `error.${snake(info.name)}`,
+        title,
+        ...(info.message ? { message: cut(info.message, 4096) } : {}),
+        priority: "high",
+        group: `err-${info.fingerprint}`,
+        ...rest,
+        error: info,
+      };
+      const r = await this.post(event, { retry429: false, ...o, environment });
+      return { ...r, fingerprint: info.fingerprint };
+    } catch (e) {
+      const err = new BeepoError(`sendError failed: ${(e as Error)?.message ?? e}`);
+      this.report(err);
+      return { ok: false, error: err.message };
+    }
+  }
+
+  /**
+   * Reports errors nobody caught. Call once at startup. Node: uncaughtException and unhandledRejection;
+   * after sending (at most 2 s) the error is thrown again, so the process still exits with code 1 and
+   * your process manager restarts it, unless you have your own handlers (then they decide). Workers,
+   * Deno, browsers-like runtimes: the global "unhandledrejection" event. Returns a function that stops it.
+   *
+   * @example
+   * import { beepo } from "./lib/beepo";
+   * beepo.captureErrors();
+   */
+  captureErrors(options: SendErrorOptions = {}): () => void {
+    const g = globalThis as any;
+    const proc = g.process;
+    const send = (err: unknown, kind: string) =>
+      Promise.race([
+        this.sendError(err, { ...options, handled: false, data: { caught_by: kind, ...(options.data ?? {}) } }),
+        sleep(2000),
+      ]);
+    if (proc?.on && proc?.versions?.node && !g.Deno) {
+      let dying = false;
+      const onException = (err: unknown) => {
+        const alone = proc.listenerCount("uncaughtException") === 1;
+        void send(err, "uncaughtException").finally(() => {
+          if (!alone || dying) return;
+          dying = true;
+          stop();
+          setTimeout(() => {
+            throw err;
+          });
+        });
+      };
+      const onRejection = (reason: unknown) => {
+        const alone = proc.listenerCount("unhandledRejection") === 1;
+        void send(reason, "unhandledRejection").finally(() => {
+          if (!alone || dying) return;
+          dying = true;
+          stop();
+          setTimeout(() => {
+            throw reason;
+          });
+        });
+      };
+      const stop = () => {
+        proc.off("uncaughtException", onException);
+        proc.off("unhandledRejection", onRejection);
+      };
+      proc.on("uncaughtException", onException);
+      proc.on("unhandledRejection", onRejection);
+      return stop;
+    }
+    if (typeof g.addEventListener === "function") {
+      const onRejection = (e: any) => void send(e?.reason ?? e, "unhandledrejection");
+      const onError = (e: any) => void send(e?.error ?? e, "error");
+      g.addEventListener("unhandledrejection", onRejection);
+      g.addEventListener("error", onError);
+      return () => {
+        g.removeEventListener("unhandledrejection", onRejection);
+        g.removeEventListener("error", onError);
+      };
+    }
+    return () => {};
+  }
+
+  /**
+   * Wraps a Cloudflare Workers handler object ({ fetch, scheduled, queue }) or any async function.
+   * When it throws, the error is sent (with ctx.waitUntil when there is one, plus the route, cron or
+   * queue name) and thrown again, so the request still fails and Cloudflare still logs it as before.
+   * In Workers it also reads BEEPO_TOKEN, BEEPO_ENV and BEEPO_RELEASE from the env binding.
+   *
+   * @example
+   * export default beepo.wrap({
+   *   async fetch(req, env, ctx) { ... },
+   *   async scheduled(controller, env, ctx) { ... },
+   * });
+   */
+  wrap<T>(handler: T, options: SendErrorOptions = {}): T {
+    const report = (err: unknown, data: Record<string, unknown>, envArg: any, ctx: any) => {
+      const vars = envArg && typeof envArg === "object" ? envArg : {};
+      const p = this.errorWith(
+        err,
+        { ...options, handled: false, data: { ...data, ...(options.data ?? {}) } },
+        {
+          token: this.opts.token ?? (typeof vars.BEEPO_TOKEN === "string" ? vars.BEEPO_TOKEN : undefined),
+          environment: this.opts.environment ?? (typeof vars.BEEPO_ENV === "string" ? vars.BEEPO_ENV : undefined),
+          release: this.opts.release ?? (typeof vars.BEEPO_RELEASE === "string" ? vars.BEEPO_RELEASE : undefined),
+        },
+      );
+      if (typeof ctx?.waitUntil === "function") ctx.waitUntil(p);
+      return p;
+    };
+    if (typeof handler === "function") {
+      const fn = handler as unknown as (...a: any[]) => any;
+      return (async function (this: any, ...args: any[]) {
+        try {
+          return await fn.apply(this, args);
+        } catch (e) {
+          await report(e, { function: fn.name || "anonymous" }, args[1], args[2]);
+          throw e;
+        }
+      }) as unknown as T;
+    }
+    if (!handler || typeof handler !== "object") return handler;
+    const h = handler as any;
+    const out: any = Object.create(Object.getPrototypeOf(h));
+    Object.assign(out, h);
+    const what: Record<string, (args: any[]) => Record<string, unknown>> = {
+      fetch: ([req]) => {
+        let path = "";
+        try {
+          path = new URL(req.url).pathname;
+        } catch {}
+        return { route: `${req?.method ?? "GET"} ${path}` };
+      },
+      scheduled: ([c]) => ({ cron: c?.cron ?? "scheduled" }),
+      queue: ([b]) => ({ queue: b?.queue ?? "queue" }),
+    };
+    for (const [k, describeArgs] of Object.entries(what)) {
+      if (typeof h[k] !== "function") continue;
+      const orig = h[k];
+      out[k] = async function (this: any, ...args: any[]) {
+        try {
+          return await orig.apply(this ?? h, args);
+        } catch (e) {
+          // Don't block the response on the report when waitUntil can carry it.
+          const p = report(e, describeArgs(args), args[1], args[2]);
+          if (typeof args[2]?.waitUntil !== "function") await p;
+          throw e;
+        }
+      };
+    }
+    return out as T;
+  }
+
+  /**
+   * Express error middleware: reports the error with the route, then passes it on with next(err).
+   * Add it after your routes, before your own error handler.
+   *
+   * @example
+   * app.use(beepo.express());
+   */
+  express(options: SendErrorOptions = {}): (err: unknown, req: any, res: any, next: (err?: unknown) => void) => void {
+    return (err, req, _res, next) => {
+      const path = String(req?.originalUrl ?? req?.url ?? "").split("?")[0];
+      void this.sendError(err, { ...options, handled: false, data: { route: `${req?.method ?? ""} ${path}`.trim(), ...(options.data ?? {}) } });
+      next(err);
+    };
   }
 
   /**

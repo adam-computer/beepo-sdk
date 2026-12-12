@@ -33,3 +33,13 @@ beepo.topic("orders", { group: "order-1" }).send({ event: "order.paid", title: "
 beepo.topic("orders").send({ event: "order.typo", title: "x" });
 // @ts-expect-error topic() presets only group/priority/url/image
 beepo.topic("orders", { title: "x" });
+
+// sendError() takes anything thrown, and isn't limited by the typed event names.
+beepo.sendError(new Error("x"));
+beepo.sendError("oops", { title: "Charge failed", data: { order: 1 }, fingerprint: "charge", scrub: { emails: false } });
+beepo.topic("billing").sendError(new Error("x"));
+// @ts-expect-error scrub takes boolean, { emails } or a function
+beepo.sendError(new Error("x"), { scrub: "yes" });
+const stop: () => void = beepo.captureErrors();
+const worker = beepo.wrap({ async fetch(_req: Request) { return new Response("ok"); } });
+worker.fetch(new Request("https://x.test"));
