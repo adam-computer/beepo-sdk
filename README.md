@@ -54,7 +54,7 @@ await orders.send({ title: "Order placed" });
 await orders.send({ title: "Payment failed", priority: "high" }); // same card
 ```
 
-Without a topic, an event shows only in its source's chat. In the app, make a chat that follows one or more topics (for example **Signups**, or **Money** following `payments` and `refunds`). It shows events with those topics from all your sources. A source's chat can follow topics too. Each chat has its own name, mute and push rules; an event that shows in several chats pushes once. Action buttons still go to the action URL of the source that sent the event.
+Without a topic, an event shows only in its source's chat. In the app, make a chat that follows one or more topics (for example **Signups**, or **Money** following `payments` and `refunds`). It shows events with those topics from all your sources, or only from the ones you pick (for example `signups` and `payments` from one app). A source's chat can follow topics too. Each chat has its own name, mute and push rules; an event that shows in several chats pushes once. Action buttons still go to the action URL of the source that sent the event.
 
 ## Chat name and icon
 
