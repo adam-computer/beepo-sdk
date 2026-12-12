@@ -42,7 +42,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc",
     "typecheck": "tsc --noEmit && tsc --noEmit --strict --target ES2022 --module ES2022 --moduleResolution Bundler --lib ES2022,DOM --skipLibCheck test/types.test-d.ts",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && env -u BEEPO_ENV -u NODE_ENV -u BEEPO_RELEASE -u VERCEL_GIT_COMMIT_SHA -u CF_PAGES_COMMIT_SHA -u GITHUB_SHA -u BEEPO_TOKEN node --test test/*.test.mjs",
     "prepublishOnly": "npm run typecheck && npm test",
     "example": "npm run build && node examples/send.mjs"
   },
