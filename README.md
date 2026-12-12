@@ -36,6 +36,16 @@ beepo.send({ title: "New signup", data: { plan: "pro" } });
 | `image` | https | Shown on the card |
 | `actions` | ≤ 3 | Buttons, see below |
 
+## Chat name and icon
+
+Give the source's chat a name and an icon from your code: a preset (`cart`, `rocket`, `alert`…), one emoji, or an https URL of a square PNG, JPEG or WebP (≤ 1 MB; copied once). `null` goes back to automatic.
+
+```ts
+await beepo.setChat({ name: "Deploys", icon: "🚀" });
+```
+
+Like `send()`, it never throws and resolves to `{ ok: true }` or `{ ok: false, error }`.
+
 ## Action buttons
 
 Add buttons with any id you like. When you tap one, Beepo POSTs a signed request to your **action URL** (set once per source in the app, under Chat settings) with the action's `payload`.
