@@ -101,7 +101,8 @@ export interface BeepoOptions {
   token?: string;
   /**
    * Publishable key (beepo_pk_...): send-only, safe to ship in a browser or mobile app. Turn it on in the app
-   * on the source's page. Action buttons, links (url, image) and high priority are taken off its events (the event
+   * on the source's page. Action buttons, high priority, and links (url, image) outside the source's allowed link
+   * domains are taken off its events (the event
    * still arrives; SendResult.warnings and a console warning say what went), sendError() defaults to normal priority,
    * and setChat() is refused. Its groups are kept apart from the server's, and its cards show "From app".
    * Used when no token is given.
