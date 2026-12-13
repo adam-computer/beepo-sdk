@@ -101,8 +101,9 @@ export interface BeepoOptions {
   token?: string;
   /**
    * Publishable key (beepo_pk_...): send-only, safe to ship in a browser or mobile app. Turn it on in the app
-   * on the source's page. It can't add action buttons, send high priority (sendError() then defaults to normal)
-   * or call setChat(). Used when no token is given.
+   * on the source's page. It can't add action buttons, links (url, image) or high priority (sendError() then
+   * defaults to normal), or call setChat(). Its groups are kept apart from the server's, and its cards show "From app".
+   * Used when no token is given.
    */
   publishableKey?: string;
   /** Verifies action requests. Defaults to process.env.BEEPO_SIGNING_SECRET. Found in the app under Chat settings. */
@@ -592,6 +593,8 @@ function publishableRefusals(e: BeepoEvent<string, any, any>): string[] {
   const out: string[] = [];
   if (e.actions?.length) out.push("actions: no action buttons; send events with buttons from your server with the source token");
   if (e.priority === "high") out.push(`priority: "low" or "normal" only`);
+  if (e.url) out.push("url: no links; send events with a link from your server");
+  if (e.image) out.push("image: no pictures; send them from your server");
   return out;
 }
 

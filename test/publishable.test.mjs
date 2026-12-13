@@ -43,8 +43,10 @@ test("buttons and high priority are refused before sending", async () => {
     assert.match(r.error, /action buttons/);
     r = await beepo.send({ title: "x", priority: "high" });
     assert.equal(r.status, 403);
+    r = await beepo.send({ title: "x", url: "https://example.com" });
+    assert.match(r.error, /url/);
     assert.equal(m.calls.length, 0);
-    assert.equal(seen.length, 2);
+    assert.equal(seen.length, 3);
   } finally {
     m.restore();
   }
