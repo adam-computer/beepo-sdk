@@ -97,8 +97,14 @@ export type SendInput<E extends EventMap = EventMap, A extends ActionMap = Actio
   : { [K in keyof E & string]: BeepoEvent<K, E[K], ActionsOf<A>> & { event: K } }[keyof E & string];
 
 export interface BeepoOptions {
-  /** Source token (beepo_tk_..., older tokens ntf_...). Defaults to process.env.BEEPO_TOKEN. */
+  /** Source token (beepo_tk_..., older tokens ntf_...). Defaults to process.env.BEEPO_TOKEN. Server only: never ship it in a browser or app. */
   token?: string;
+  /**
+   * Publishable key (beepo_pk_...): send-only, safe to ship in a browser or mobile app. Turn it on in the app
+   * on the source's page. It can't add action buttons, send high priority (sendError() then defaults to normal)
+   * or call setChat(). Used when no token is given.
+   */
+  publishableKey?: string;
   /** Verifies action requests. Defaults to process.env.BEEPO_SIGNING_SECRET. Found in the app under Chat settings. */
   signingSecret?: string;
   /** API base URL. Defaults to process.env.BEEPO_URL, then https://api.beepo.dev. */
@@ -578,6 +584,17 @@ const json = (body: unknown, status = 200) =>
  *   refund: async ({ payload }) => refundOrder(payload.order),
  * });
  */
+const MISSING_TOKEN = "missing token: set BEEPO_TOKEN, or pass { token } (server) or { publishableKey } (browser, app) to new Beepo()";
+const isPublishable = (t: string | undefined) => !!t?.startsWith("beepo_pk_");
+
+/** What a publishable key may not send (the server refuses these with 403). */
+function publishableRefusals(e: BeepoEvent<string, any, any>): string[] {
+  const out: string[] = [];
+  if (e.actions?.length) out.push("actions: no action buttons; send events with buttons from your server with the source token");
+  if (e.priority === "high") out.push(`priority: "low" or "normal" only`);
+  return out;
+}
+
 export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMap> {
   constructor(private readonly opts: BeepoOptions = {}) {}
 
@@ -598,7 +615,11 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
   }
 
   private get token() {
-    return this.opts.token ?? env("BEEPO_TOKEN");
+    return this.opts.token ?? this.opts.publishableKey ?? env("BEEPO_TOKEN");
+  }
+  /** True when events go out with a publishable key (beepo_pk_...). */
+  get publishable(): boolean {
+    return isPublishable(this.token);
   }
   private get secret() {
     return this.opts.signingSecret ?? env("BEEPO_SIGNING_SECRET");
@@ -670,7 +691,11 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
       return { ok: true };
     }
     const token = o.token ?? this.token;
-    if (!token) return fail(new BeepoError("missing token: set BEEPO_TOKEN or pass { token } to new Beepo()"));
+    if (!token) return fail(new BeepoError(MISSING_TOKEN));
+    if (isPublishable(token)) {
+      const refused = publishableRefusals(event as BeepoEvent<string, any, any>);
+      if (refused.length) return fail(new BeepoError(`not allowed with a publishable key: ${refused.join("; ")}`, 403, refused));
+    }
 
     const retries = this.opts.retries ?? 2;
     const timeoutMs = this.opts.timeoutMs ?? 5000;
@@ -703,9 +728,13 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
           ? `: ${body.errors.map((x: any) => `${x.field || "body"}: ${x.message}`).join("; ")}`
           : "";
         last = new BeepoError(`${body.error ?? `HTTP ${res.status}`}${detail}`, res.status, body.errors);
-        if (res.status === 401) last.message += " (check BEEPO_TOKEN; rotate it in the app if lost)";
+        if (res.status === 401)
+          last.message += isPublishable(token)
+            ? " (check the publishable key; turn it on or rotate it on the source's page in the app)"
+            : " (check BEEPO_TOKEN; rotate it in the app if lost)";
         if (res.status === 429) {
-          if (!o.retry429) break;
+          // A publishable key's daily cap lasts until midnight UTC: retrying won't help.
+          if (!o.retry429 || body.daily_cap != null) break;
           const ra = Number(res.headers.get("retry-after"));
           if (ra > 0) await sleep(Math.min(ra, 10) * 1000);
           continue;
@@ -766,7 +795,8 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
         event: `error.${snake(info.name)}`,
         title,
         ...(info.message ? { message: cut(info.message, 4096) } : {}),
-        priority: "high",
+        // A publishable key can't send high priority.
+        priority: isPublishable(o.token ?? this.token) ? "normal" : "high",
         group: `err-${info.fingerprint}`,
         ...rest,
         error: info,
@@ -952,7 +982,9 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
       return { ok: true };
     }
     const token = this.token;
-    if (!token) return fail(new BeepoError("missing token: set BEEPO_TOKEN or pass { token } to new Beepo()"));
+    if (!token) return fail(new BeepoError(MISSING_TOKEN));
+    if (isPublishable(token))
+      return fail(new BeepoError("a publishable key can't change the chat: call setChat() from your server with the source token, or set it in the app", 403));
     const ctrl = new AbortController();
     // A picture URL is fetched by the server, so allow a little more than one event takes.
     const timer = setTimeout(() => ctrl.abort(), Math.max(this.opts.timeoutMs ?? 5000, 10_000));
