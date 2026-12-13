@@ -8,6 +8,8 @@ Send events from your app to your phone with [Beepo](https://beepo.dev), and han
 npm i @getbeepo/sdk
 ```
 
+Using Dart or Flutter? See [`dart/`](dart) (`dart pub add beepo`).
+
 ```bash
 # .env (both are in the Beepo app: create a chat, then Chat settings)
 BEEPO_TOKEN=beepo_tk_...         # sends events
