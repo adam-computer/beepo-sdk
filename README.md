@@ -134,7 +134,19 @@ export const onRequestError = (err: unknown) => beepo.sendError(err, { handled: 
 app.onError((err, c) => { c.executionCtx.waitUntil(beepo.sendError(err)); return c.text("Internal error", 500); });
 ```
 
-`sendError()` sends nothing when the environment is `development` (pass `dev: true` to test it), and isn't retried on 429, so a crash loop can't amplify. Server-side only for now: your token is a secret, so don't ship it to a browser or mobile app.
+`sendError()` sends nothing when the environment is `development` (pass `dev: true` to test it), and isn't retried on 429, so a crash loop can't amplify. Your token is a secret, so don't ship it to a browser or mobile app. Use a publishable key there (next section).
+
+## Browser and mobile apps: publishable keys
+
+The token is a secret. In code that ships to people's browsers or phones, use the source's **publishable key** (`beepo_pk_…`) instead. Turn it on in the Beepo app on the source's page (Sources › your source › Publishable key).
+
+```ts
+const beepo = new Beepo({ publishableKey: "beepo_pk_…" });
+beepo.captureErrors(); // window "error" and "unhandledrejection"
+beepo.send({ event: "app.crash", title: "Crash on the checkout screen" });
+```
+
+It sends plain events only. Action buttons are taken off, `url` and `image` too unless they are on the source's **allowed link domains** (set on the same page, like `ayoayo.id`), and `priority: "high"` becomes `normal`; the event still arrives, and `result.warnings` plus a one-time console warning say what was removed. `sendError()` defaults to `normal` with it, and `setChat()` is refused. Its groups are kept apart from your server's, and its cards show a "From app" chip. Each device can send about 30 events a minute and the key stops at its daily cap (1,000 a day by default, set on the same page), so a leaked key can't use up your quota. Anyone can read the key, so treat its events as unverified and send payments, signups and anything with buttons from your server. See [Publishable keys](https://docs.beepo.dev/guides/sources-and-tokens#publishable-keys).
 
 ## Typed events (optional)
 
@@ -153,7 +165,8 @@ beepo.actions({ refund: ({ payload }) => refundOrder(payload.order) });   // pay
 
 | Option | Default | |
 | --- | --- | --- |
-| `token` | `process.env.BEEPO_TOKEN` | Source token |
+| `token` | `process.env.BEEPO_TOKEN` | Source token (server only) |
+| `publishableKey` | | Send-only `beepo_pk_` key for browser and mobile apps; used when there is no token |
 | `signingSecret` | `process.env.BEEPO_SIGNING_SECRET` | Verifies action requests |
 | `baseUrl` | `process.env.BEEPO_URL` or `https://api.beepo.dev` | |
 | `timeoutMs` | `5000` | Per attempt; use ~2000 inside request handlers |

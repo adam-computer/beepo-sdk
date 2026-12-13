@@ -17,7 +17,7 @@ Flutter or Dart project? Use the `beepo` package from pub.dev instead (https://p
 - Use `dryRun: process.env.NODE_ENV !== "production"` while developing so nothing is sent.
 - Action routes must read the RAW body. Don't run a JSON body parser before `beepo.actions()`.
 - After a `catch` that ends in a failure the owner should know about, call `beepo.sendError(err, { title, data })` and then rethrow or handle as before. Don't replace existing logging; add to it. Don't call it for expected errors (validation, 404s).
-- Set up `captureErrors()` (Node) or `beepo.wrap()` (Workers) once, so errors nobody caught are reported too. Server-side only: never ship `BEEPO_TOKEN` to a browser or mobile app.
+- Set up `captureErrors()` (Node) or `beepo.wrap()` (Workers) once, so errors nobody caught are reported too. Never ship `BEEPO_TOKEN` to a browser or mobile app: there, use `new Beepo({ publishableKey: "beepo_pk_…" })` (see Publishable keys).
 
 ## Setup
 
@@ -32,7 +32,7 @@ export const beepo = new Beepo({
 });
 ```
 
-Options (all optional): `token` (default env BEEPO_TOKEN), `signingSecret` (default env BEEPO_SIGNING_SECRET), `baseUrl` (default env BEEPO_URL, then https://api.beepo.dev), `timeoutMs` (5000), `retries` (2, on network errors, 429, 5xx; one idempotency key so never duplicated), `dryRun` (false), `onError(err: BeepoError)`, `environment` (env BEEPO_ENV, then NODE_ENV), `release` (env BEEPO_RELEASE, then CI commit vars).
+Options (all optional): `token` (default env BEEPO_TOKEN; server only), `publishableKey` (send-only `beepo_pk_` key for browser and mobile apps, used when there is no token), `signingSecret` (default env BEEPO_SIGNING_SECRET), `baseUrl` (default env BEEPO_URL, then https://api.beepo.dev), `timeoutMs` (5000), `retries` (2, on network errors, 429, 5xx; one idempotency key so never duplicated), `dryRun` (false), `onError(err: BeepoError)`, `environment` (env BEEPO_ENV, then NODE_ENV), `release` (env BEEPO_RELEASE, then CI commit vars).
 
 ## Sending events
 
@@ -174,9 +174,19 @@ Then `send()` only accepts those event names with matching `data`, action ids an
 
 `validate(event): string[]` (problems, empty if valid; no network), `sendError()`, `captureErrors()`, `wrap()`, `express()` (above), helpers `toErrorInfo(thrown)`, `scrubText()`, `scrubValue()`, `parseStack()`, `errorFingerprint()`, `setChat()` (above), `BeepoError` (`message`, `status`, `details`), `SIGNATURE_HEADER`, `DEFAULT_BASE_URL`, types `BeepoEvent`, `BeepoAction`, `BeepoOptions`, `SendResult`, `ChatSettings`, `SetChatResult`, `ChatIconPreset`, `ActionRequest`, `ActionHandler`. Deprecated 0.2 names still work: `createNotifier()`, `verifyActionRequest()`, `Notify*` types.
 
+## Publishable keys (browser and mobile apps)
+
+The owner turns it on in the app on the source's page (Publishable key) and copies it; it is not a secret, so it may be hard-coded or put in a public env var (`NEXT_PUBLIC_BEEPO_KEY`, `EXPO_PUBLIC_BEEPO_KEY`, `VITE_BEEPO_KEY`). Plain events only: `actions` are taken off, `url`/`image` too unless on the source's allowed link domains (owner sets them on the source's page, e.g. `ayoayo.id` covers subdomains), and `priority: "high"` becomes normal (the event still arrives; the 202 has `warnings: [{ field, message }]`, the SDK returns them as `result.warnings` and logs a console warning once per field). `setChat()` is refused (403). `sendError()` defaults to priority normal with it. Limits: ~30 events a minute per device (IP) and a daily cap per key (default 1,000; 429 with `daily_cap`, not retried, resets at midnight UTC). Its groups never fold into server-sent groups (stored with an `app:` prefix) and its cards show "From app". Use it for client errors and crash reports; send payments, signups and anything with buttons from the server with the token.
+
+```ts
+import { Beepo } from "@getbeepo/sdk";
+export const beepo = new Beepo({ publishableKey: import.meta.env.VITE_BEEPO_KEY });
+beepo.captureErrors();
+```
+
 ## HTTP API (without the SDK)
 
-`POST https://api.beepo.dev/v1/events`, headers `Authorization: Bearer <BEEPO_TOKEN>`, `Content-Type: application/json`, optional `Idempotency-Key`. Body = the event fields above. 202 `{ id, chat_id, chat_ids, topic, group_id }`; 409 duplicate idempotency key (already delivered); 400 `{ error, errors: [{ field, message }] }`; 401 bad token; 423 the source is paused in the app (resume it on its page under Sources; not retried); 429 retry after `Retry-After`.
+`POST https://api.beepo.dev/v1/events`, headers `Authorization: Bearer <BEEPO_TOKEN>`, `Content-Type: application/json`, optional `Idempotency-Key`. Body = the event fields above. 202 `{ id, chat_id, chat_ids, topic, group_id }`; 409 duplicate idempotency key (already delivered); 400 `{ error, errors: [{ field, message }] }`; 401 bad token or a publishable key that is turned off; 403 not allowed with a publishable key; 423 the source is paused in the app (resume it on its page under Sources; not retried); 429 retry after `Retry-After`.
 
 Action press: `POST <action URL>`, header `X-Beepo-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(signing secret, "<t>.<raw body>")>`, body `{ event_id, event, action_id, payload, user, timestamp }`. Reply 2xx within 10 s for success.
 
