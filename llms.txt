@@ -4,6 +4,8 @@
 
 Source: https://github.com/adam-computer/beepo-sdk · npm: https://www.npmjs.com/package/@getbeepo/sdk · API: https://api.beepo.dev
 
+Flutter or Dart project? Use the `beepo` package from pub.dev instead (https://pub.dev/packages/beepo, guide https://docs.beepo.dev/sdk/flutter), not this one.
+
 ## Rules for agents
 
 - Install `@getbeepo/sdk` with the project's package manager. It has zero dependencies and runs on Node 18+, Next.js, Cloudflare Workers, Bun and Deno (ESM; `import`, not `require`, on Node < 20.19).
