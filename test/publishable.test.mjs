@@ -32,22 +32,25 @@ test("a token wins over the publishable key", () => {
   assert.equal(new Beepo({ token: "beepo_tk_x", publishableKey: PK }).publishable, false);
 });
 
-test("buttons and high priority are refused before sending", async () => {
-  const m = mockFetch();
-  const seen = [];
+test("buttons, links and high priority are sent; the server's warnings come back and are logged once", async () => {
+  const warnings = [{ field: "actions", message: "action buttons were removed" }, { field: "priority", message: "high priority was lowered to normal" }];
+  const m = mockFetch(202, { id: "ev1", chat_id: "c1", warnings });
+  const logged = [];
+  const orig = console.warn;
+  console.warn = (...a) => logged.push(a.join(" "));
   try {
-    const beepo = new Beepo({ publishableKey: PK, onError: (e) => seen.push(e) });
-    let r = await beepo.send({ title: "x", actions: [{ id: "a", label: "A", url: "https://example.com/a" }] });
-    assert.equal(r.ok, false);
-    assert.equal(r.status, 403);
-    assert.match(r.error, /action buttons/);
-    r = await beepo.send({ title: "x", priority: "high" });
-    assert.equal(r.status, 403);
-    r = await beepo.send({ title: "x", url: "https://example.com" });
-    assert.match(r.error, /url/);
-    assert.equal(m.calls.length, 0);
-    assert.equal(seen.length, 3);
+    const beepo = new Beepo({ publishableKey: PK });
+    const ev = { title: "x", priority: "high", actions: [{ id: "a", label: "A", url: "https://example.com/a" }] };
+    let r = await beepo.send(ev);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.warnings, warnings);
+    assert.equal(m.calls[0].body.priority, "high");
+    r = await beepo.send(ev);
+    assert.deepEqual(r.warnings, warnings);
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /action buttons were removed/);
   } finally {
+    console.warn = orig;
     m.restore();
   }
 });

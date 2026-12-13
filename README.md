@@ -144,7 +144,7 @@ beepo.captureErrors(); // window "error" and "unhandledrejection"
 beepo.send({ event: "app.crash", title: "Crash on the checkout screen" });
 ```
 
-It sends plain events only: no action buttons, no `url` or `image`, no `priority: "high"` (`sendError()` then defaults to `normal`) and no `setChat()`. The SDK refuses those before sending, with status 403. Its groups are kept apart from your server's, and its cards show a "From app" chip. Each device can send about 30 events a minute and the key stops at its daily cap (1,000 a day by default, set on the same page), so a leaked key can't use up your quota. Anyone can read the key, so treat its events as unverified and send payments, signups and anything with buttons from your server. See [Publishable keys](https://docs.beepo.dev/guides/sources-and-tokens#publishable-keys).
+It sends plain events only. Action buttons, `url` and `image` are taken off and `priority: "high"` becomes `normal`; the event still arrives, and `result.warnings` plus a one-time console warning say what was removed. `sendError()` defaults to `normal` with it, and `setChat()` is refused. Its groups are kept apart from your server's, and its cards show a "From app" chip. Each device can send about 30 events a minute and the key stops at its daily cap (1,000 a day by default, set on the same page), so a leaked key can't use up your quota. Anyone can read the key, so treat its events as unverified and send payments, signups and anything with buttons from your server. See [Publishable keys](https://docs.beepo.dev/guides/sources-and-tokens#publishable-keys).
 
 ## Typed events (optional)
 

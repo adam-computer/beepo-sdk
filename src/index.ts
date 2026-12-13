@@ -101,8 +101,9 @@ export interface BeepoOptions {
   token?: string;
   /**
    * Publishable key (beepo_pk_...): send-only, safe to ship in a browser or mobile app. Turn it on in the app
-   * on the source's page. It can't add action buttons, links (url, image) or high priority (sendError() then
-   * defaults to normal), or call setChat(). Its groups are kept apart from the server's, and its cards show "From app".
+   * on the source's page. Action buttons, links (url, image) and high priority are taken off its events (the event
+   * still arrives; SendResult.warnings and a console warning say what went), sendError() defaults to normal priority,
+   * and setChat() is refused. Its groups are kept apart from the server's, and its cards show "From app".
    * Used when no token is given.
    */
   publishableKey?: string;
@@ -139,6 +140,11 @@ export interface SendResult {
   threadId?: string | null;
   status?: number;
   error?: string;
+  /**
+   * What Beepo took off the event before storing it. Only with a publishable key, which can't send
+   * action buttons, url, image or high priority: the event still arrives without them.
+   */
+  warnings?: { field: string; message: string }[];
 }
 
 /** The verified body Beepo POSTs when a button is tapped. */
@@ -588,15 +594,6 @@ const json = (body: unknown, status = 200) =>
 const MISSING_TOKEN = "missing token: set BEEPO_TOKEN, or pass { token } (server) or { publishableKey } (browser, app) to new Beepo()";
 const isPublishable = (t: string | undefined) => !!t?.startsWith("beepo_pk_");
 
-/** What a publishable key may not send (the server refuses these with 403). */
-function publishableRefusals(e: BeepoEvent<string, any, any>): string[] {
-  const out: string[] = [];
-  if (e.actions?.length) out.push("actions: no action buttons; send events with buttons from your server with the source token");
-  if (e.priority === "high") out.push(`priority: "low" or "normal" only`);
-  if (e.url) out.push("url: no links; send events with a link from your server");
-  if (e.image) out.push("image: no pictures; send them from your server");
-  return out;
-}
 
 export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMap> {
   constructor(private readonly opts: BeepoOptions = {}) {}
@@ -629,6 +626,14 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
   }
   private get base() {
     return (this.opts.baseUrl ?? env("BEEPO_URL") ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+  }
+  /** Fields already warned about (console.warn once per field, so a busy app doesn't flood the console). */
+  private warned = new Set<string>();
+  private warnOnce(warnings: { field: string; message: string }[]) {
+    const fresh = warnings.filter((w) => !this.warned.has(w.field));
+    if (!fresh.length) return;
+    for (const w of fresh) this.warned.add(w.field);
+    console.warn(`[beepo] sent, but ${fresh.map((w) => w.message).join("; ")}`);
   }
   private report(err: BeepoError) {
     if (this.reporting) return;
@@ -695,10 +700,6 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
     }
     const token = o.token ?? this.token;
     if (!token) return fail(new BeepoError(MISSING_TOKEN));
-    if (isPublishable(token)) {
-      const refused = publishableRefusals(event as BeepoEvent<string, any, any>);
-      if (refused.length) return fail(new BeepoError(`not allowed with a publishable key: ${refused.join("; ")}`, 403, refused));
-    }
 
     const retries = this.opts.retries ?? 2;
     const timeoutMs = this.opts.timeoutMs ?? 5000;
@@ -716,8 +717,11 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
           signal: ctrl.signal,
         });
         const body: any = await res.json().catch(() => ({}));
+        const warnings = Array.isArray(body.warnings) && body.warnings.length ? (body.warnings as { field: string; message: string }[]) : undefined;
+        if (warnings) this.warnOnce(warnings);
         if (res.status === 202 || res.status === 409)
           return {
+            ...(warnings ? { warnings } : {}),
             ok: true,
             id: body.id,
             chatId: body.chat_id,
