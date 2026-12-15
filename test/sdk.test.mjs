@@ -20,6 +20,14 @@ test("validate: title only is valid, bad fields explain themselves", () => {
   assert.match(errs.join(), /dotted name/);
 });
 
+test("validate: repeat needs high priority and 1m to 24h", () => {
+  assert.deepEqual(validate({ title: "Disk full", priority: "high", repeat: { every: "10m", max: 3 } }), []);
+  assert.deepEqual(validate({ title: "Disk full", priority: "high", repeat: { every: 600 } }), []);
+  assert.match(validate({ title: "x", repeat: { every: "10m" } }).join(), /needs priority "high"/);
+  assert.match(validate({ title: "x", priority: "high", repeat: { every: "10s" } }).join(), /repeat.every/);
+  assert.match(validate({ title: "x", priority: "high", repeat: { every: "5m", max: 11 } }).join(), /repeat.max/);
+});
+
 test("send: dry run, missing token and server errors resolve without throwing", async () => {
   assert.deepEqual(await new Beepo({ dryRun: true }).send({ title: "x" }), { ok: true });
   const seen = [];
