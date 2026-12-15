@@ -74,6 +74,25 @@ export interface BeepoEvent<Name extends string = string, Data = Record<string, 
   release?: string;
   /** Set by sendError(): name, message, stack, causes. Old app versions show title and message only. */
   error?: ErrorInfo;
+  /**
+   * Priority "high" only: push again every `every` ("90s", "10m", "1h" or seconds, 1 minute to 24 hours),
+   * at most `max` more times (1 to 10, default 3), until someone presses a button, claims, replies or
+   * opens the chat. Repeats are pushes, not new events.
+   */
+  repeat?: Repeat;
+}
+
+/** How a high event repeats its push until someone acts. */
+export interface Repeat {
+  every: `${number}s` | `${number}m` | `${number}h` | number;
+  max?: number;
+}
+
+const REPEAT_RE = /^(\d+)\s*(s|m|h)$/;
+function repeatSeconds(v: unknown): number | null {
+  if (typeof v === "number") return Number.isInteger(v) ? v : null;
+  const m = typeof v === "string" ? REPEAT_RE.exec(v.trim().toLowerCase()) : null;
+  return m ? Number(m[1]) * ({ s: 1, m: 60, h: 3600 } as const)[m[2] as "s" | "m" | "h"] : null;
 }
 
 type ActionsOf<A extends ActionMap> = string extends keyof A
@@ -228,6 +247,12 @@ export function validate(e: BeepoEvent<string, any, any>): string[] {
   else if (e.data != null && size(e.data) > 16 * 1024) errs.push("data: ≤ 16 KB as JSON");
   for (const k of ["url", "image"] as const)
     if (e[k] != null && !String(e[k]).startsWith("https://")) errs.push(`${k}: must start with https://`);
+  if (e.repeat != null) {
+    const s = typeof e.repeat === "object" ? repeatSeconds(e.repeat.every) : null;
+    if (s === null || s < 60 || s > 86_400) errs.push(`repeat.every: 1m to 24h, like "10m" or 600`);
+    if (e.repeat.max != null && (!Number.isInteger(e.repeat.max) || e.repeat.max < 1 || e.repeat.max > 10)) errs.push("repeat.max: whole number, 1 to 10");
+    if (e.priority !== "high") errs.push(`repeat: needs priority "high"`);
+  }
   for (const k of ["environment", "release"] as const)
     if (e[k] != null && (typeof e[k] !== "string" || !e[k] || e[k]!.length > 32)) errs.push(`${k}: string, 1 to 32 chars`);
   if (e.error != null) {

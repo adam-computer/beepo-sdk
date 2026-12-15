@@ -41,6 +41,7 @@ beepo.send("Deploy finished"); // a plain string is the title
 | `url` | https | Opened by the card's **Open** button |
 | `image` | https | Shown on the card |
 | `actions` | ≤ 3 | Buttons, see below |
+| `repeat` | `high` only | `{ every: "10m", max: 3 }` pushes again until someone acts (button, claim, reply, or opening the chat) |
 
 ## Topics
 
