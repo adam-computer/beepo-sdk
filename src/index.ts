@@ -80,6 +80,12 @@ export interface BeepoEvent<Name extends string = string, Data = Record<string, 
    * opens the chat. Repeats are pushes, not new events.
    */
   repeat?: Repeat;
+  /**
+   * Your own key for this event, like `order-${id}` (1 to 128 chars). Beepo posts an event with a given key
+   * once per source: a repeat resolves `ok` with `duplicate: true` and the first event's id. Keys are
+   * remembered for 30 days. Without it, each send() gets a fresh key that only covers its own retries.
+   */
+  dedupeKey?: string;
 }
 
 /** How a high event repeats its push until someone acts. */
@@ -160,6 +166,8 @@ export interface SendResult {
   threadId?: string | null;
   status?: number;
   error?: string;
+  /** True when an event with the same dedupeKey was already posted: nothing new was made, `id` is the first one's. */
+  duplicate?: boolean;
   /**
    * What Beepo took off the event before storing it. Only with a publishable key, which can't send
    * action buttons, url, image or high priority: the event still arrives without them.
@@ -253,6 +261,8 @@ export function validate(e: BeepoEvent<string, any, any>): string[] {
     if (e.repeat.max != null && (!Number.isInteger(e.repeat.max) || e.repeat.max < 1 || e.repeat.max > 10)) errs.push("repeat.max: whole number, 1 to 10");
     if (e.priority !== "high") errs.push(`repeat: needs priority "high"`);
   }
+  if (e.dedupeKey != null && (typeof e.dedupeKey !== "string" || !e.dedupeKey || e.dedupeKey.length > 128))
+    errs.push("dedupeKey: string, 1 to 128 chars, like \"order-1042\"");
   for (const k of ["environment", "release"] as const)
     if (e[k] != null && (typeof e[k] !== "string" || !e[k] || e[k]!.length > 32)) errs.push(`${k}: string, 1 to 32 chars`);
   if (e.error != null) {
@@ -729,7 +739,10 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
 
     const retries = this.opts.retries ?? 2;
     const timeoutMs = this.opts.timeoutMs ?? 5000;
-    const idempotencyKey = uuid(); // same key on every retry, so retries never double-post
+    // Your dedupeKey, or a fresh key that stays the same on every retry, so retries never double-post.
+    // Sent as the Idempotency-Key header, which every Beepo API version reads.
+    const { dedupeKey, ...payload } = event as typeof event & { dedupeKey?: string };
+    const idempotencyKey = dedupeKey ?? uuid();
     let last = new BeepoError("not sent");
     for (let attempt = 0; attempt <= retries; attempt++) {
       if (attempt > 0) await sleep(Math.min(4000, 250 * 2 ** attempt) * (0.5 + Math.random()));
@@ -739,7 +752,7 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
         const res = await fetch(`${this.base}/v1/events`, {
           method: "POST",
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "idempotency-key": idempotencyKey },
-          body: JSON.stringify(event),
+          body: JSON.stringify(payload),
           signal: ctrl.signal,
         });
         const body: any = await res.json().catch(() => ({}));
@@ -756,6 +769,7 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
             groupId: body.group_id ?? body.thread_id,
             threadId: body.group_id ?? body.thread_id,
             status: res.status,
+            ...(res.status === 409 ? { duplicate: true } : {}),
           };
         const detail = Array.isArray(body.errors) && body.errors.length
           ? `: ${body.errors.map((x: any) => `${x.field || "body"}: ${x.message}`).join("; ")}`

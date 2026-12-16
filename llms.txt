@@ -67,6 +67,7 @@ Fields (only `title` is required):
 | environment | string ≤ 32 | Defaults to the client's environment; a chip shows on cards when it isn't production |
 | release | string ≤ 32 | Defaults to the client's release (commit) |
 | repeat | { every, max? } | Priority "high" only. Pushes again every `every` ("90s", "10m", "1h" or seconds; 1m to 24h), at most `max` more times (1-10, default 3), until someone presses a button, claims, replies or opens the chat. Repeats don't count as events. |
+| dedupeKey | string | 1-128 chars, like "order-1042". Beepo posts an event with this key once per source (30 days); a repeat resolves `{ ok: true, duplicate: true, id }` with the first event's id and costs no quota. Sent as the Idempotency-Key header. Without it, each send() uses a fresh key that only covers its own retries. Over HTTP: `"dedupe_key"` in the body or an `Idempotency-Key` header. |
 
 Result: `Promise<SendResult>` = `{ ok: true, id, chatId, chatIds, topic, groupId, status }` or `{ ok: false, status?, error }`. Error messages name the field and the fix.
 

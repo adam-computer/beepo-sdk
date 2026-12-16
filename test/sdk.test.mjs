@@ -55,6 +55,33 @@ test("send: posts to the API with bearer token and idempotency key", async () =>
   }
 });
 
+test("send: dedupeKey goes out as the Idempotency-Key, and a 409 comes back ok with duplicate", async () => {
+  const orig = globalThis.fetch;
+  const got = [];
+  globalThis.fetch = async (url, init) => {
+    got.push(init);
+    return got.length === 1
+      ? new Response(JSON.stringify({ id: "ev1", chat_id: "c1", thread_id: null }), { status: 202 })
+      : new Response(JSON.stringify({ error: "duplicate idempotency key", duplicate: true, id: "ev1", chat_id: "c1", thread_id: null }), { status: 409 });
+  };
+  try {
+    const beepo = new Beepo({ token: "beepo_tk_x" });
+    const a = await beepo.send({ title: "Order 1043", dedupeKey: "order-1043" });
+    const b = await beepo.send({ title: "Order 1043", dedupeKey: "order-1043" });
+    assert.equal(a.duplicate, undefined);
+    assert.deepEqual([b.ok, b.duplicate, b.id, b.status], [true, true, "ev1", 409]);
+    assert.equal(got[0].headers["idempotency-key"], "order-1043");
+    assert.equal(JSON.parse(got[0].body).dedupeKey, undefined);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test("validate: dedupeKey is 1 to 128 chars", () => {
+  assert.deepEqual(validate({ title: "x", dedupeKey: "order-1" }), []);
+  assert.match(validate({ title: "x", dedupeKey: "k".repeat(129) }).join(), /dedupeKey/);
+});
+
 test("actions: routes verified presses to handlers", async () => {
   const beepo = new Beepo({ signingSecret: secret });
   const calls = [];
