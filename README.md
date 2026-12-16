@@ -42,6 +42,7 @@ beepo.send("Deploy finished"); // a plain string is the title
 | `image` | https | Shown on the card |
 | `actions` | ≤ 3 | Buttons, see below |
 | `repeat` | `high` only | `{ every: "10m", max: 3 }` pushes again until someone acts (button, claim, reply, or opening the chat) |
+| `dedupeKey` | string | Your own key, like `order-1042`: Beepo posts it once. A repeat resolves `ok` with `duplicate: true` and the first event's `id`. Remembered 30 days |
 
 ## Topics
 
