@@ -35,6 +35,7 @@ beepo.send("Deploy finished"); // a plain string is the title
 | `event` | default `"notification"` | Dotted name like `order.paid`, used for muting and counters |
 | `message` | | Body text (markdown subset), ≤ 4 KB |
 | `priority` | `low` \| `normal` \| `high` | `high` for things that need action |
+| `status` | `success` \| `warning` \| `error` \| `info` | The card's color (green, amber, red, blue), separate from priority. A `success` with an alert's `group` marks it resolved |
 | `topic` | | Routes by subject, e.g. `payments`, `signups`. See [Topics](#topics) |
 | `group` | | Stable key that folds related events into one card, e.g. `order-1042` (was `thread`, which still works) |
 | `data` | | Key/value fields shown on the card, ≤ 16 KB |

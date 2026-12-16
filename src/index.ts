@@ -13,6 +13,8 @@ export const SIGNATURE_HEADER = "x-beepo-signature";
 // ---------------------------------------------------------------------------
 
 export type Priority = "low" | "normal" | "high";
+/** What a card means, shown as its color: success green, warning amber, error red, info blue. Independent of priority. */
+export type Status = "success" | "warning" | "error" | "info";
 
 /** Optional event typing: `new Beepo<{ "order.paid": { amount: number } }>()` types `data` per event name. */
 export type EventMap = Record<string, Record<string, unknown> | undefined>;
@@ -45,6 +47,12 @@ export interface BeepoEvent<Name extends string = string, Data = Record<string, 
   message?: string;
   /** "high" for failures that need action, "low" for noisy info. Omit for normal. */
   priority?: Priority;
+  /**
+   * The card's color and chip: "success" (green, e.g. a resolved incident), "warning", "error" or "info".
+   * Separate from priority, which sets how loud the push is. A success without a priority arrives quietly;
+   * sent with the same `group` as an alert, it shows the whole group as resolved and stops its repeats.
+   */
+  status?: Status;
   /**
    * Routes the event by subject, e.g. "payments", "signups", "errors". Besides the source's own chat
    * (which shows all of its events), the event shows in every chat that follows this topic, from any
@@ -247,6 +255,7 @@ export function validate(e: BeepoEvent<string, any, any>): string[] {
   if (typeof e.title !== "string" || !e.title || e.title.length > 120) errs.push("title: required string, 1 to 120 chars");
   if (e.message != null && (typeof e.message !== "string" || e.message.length > 4096)) errs.push("message: string, ≤ 4096 chars");
   if (e.priority != null && !["low", "normal", "high"].includes(e.priority)) errs.push(`priority: "low" | "normal" | "high"`);
+  if (e.status != null && !["success", "warning", "error", "info"].includes(e.status)) errs.push(`status: "success" | "warning" | "error" | "info"`);
   if (e.topic != null && (typeof e.topic !== "string" || !TOPIC_RE.test(e.topic.trim().toLowerCase()) || e.topic.length > 64))
     errs.push(`topic: a name like "payments" or "billing.refunds" (letters, digits, - _ and dots), ≤ 64 chars; got ${JSON.stringify(e.topic)}`);
   for (const k of ["group", "thread"] as const)
