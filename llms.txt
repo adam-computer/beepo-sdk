@@ -57,6 +57,7 @@ Fields (only `title` is required):
 | event | string, ≤ 64, dotted `^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$` | Stable name like `payment.failed`. Default "notification". The owner mutes and counts by it, so always set it in real integrations. |
 | message | string, ≤ 4096 | Markdown subset (**bold**, _italic_, `code`, links) |
 | priority | "low" \| "normal" \| "high" | high = failures needing action, low = noisy info; omit otherwise |
+| status | "success" \| "warning" \| "error" \| "info" | Card color, separate from priority. success = green (resolved, done, paid); without a priority it arrives quietly. Same `group` as the alert = group shows resolved and its repeats stop |
 | topic | string, ≤ 64, lowercase `^[a-z0-9][a-z0-9_-]*(\.[a-z0-9_-]+)*$` | Subject for routing across apps: `payments`, `signups`, `errors`. Chats in the app follow one or more topics and show matching events from every source, or only from the sources picked for that chat; the source's own chat always shows all its events. Pick a small fixed set; don't put ids in it. |
 | group | string, 1-128 | Stable key folding related events into one card: `order-1042`, `user-<id>`. `thread` is the old name and still works. |
 | data | object, ≤ 16 KB JSON | 2-4 useful fields (amount, plan, country), shown on the card |

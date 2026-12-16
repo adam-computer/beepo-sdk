@@ -28,6 +28,12 @@ test("validate: repeat needs high priority and 1m to 24h", () => {
   assert.match(validate({ title: "x", priority: "high", repeat: { every: "5m", max: 11 } }).join(), /repeat.max/);
 });
 
+test("validate: status is one of success, warning, error, info, and any priority goes with it", () => {
+  assert.deepEqual(validate({ title: "Resolved", status: "success" }), []);
+  assert.deepEqual(validate({ title: "Big payment", status: "success", priority: "high" }), []);
+  assert.match(validate({ title: "x", status: "green" }).join(), /status:/);
+});
+
 test("send: dry run, missing token and server errors resolve without throwing", async () => {
   assert.deepEqual(await new Beepo({ dryRun: true }).send({ title: "x" }), { ok: true });
   const seen = [];
