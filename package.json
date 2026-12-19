@@ -1,6 +1,6 @@
 {
   "name": "@getbeepo/sdk",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Zero-dependency TypeScript client for Beepo: send events from your app to your phone",
   "keywords": [
     "ai-agents",

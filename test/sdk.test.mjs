@@ -116,6 +116,19 @@ test("actions: routes verified presses to handlers", async () => {
   assert.equal(res.status, 401);
 });
 
+test("actions: an ask's answer never runs a button handler", async () => {
+  const beepo = new Beepo({ signingSecret: secret });
+  let ran = false;
+  const route = beepo.actions({ refund: () => void (ran = true) });
+  const ask = JSON.stringify({ ...JSON.parse(pressBody("refund")), kind: "ask" });
+  const res = await route(press(ask));
+  assert.equal(res.status, 400);
+  assert.equal(ran, false);
+  const button = JSON.stringify({ ...JSON.parse(pressBody("refund")), kind: "button" });
+  assert.equal((await route(press(button))).status, 200);
+  assert.equal(ran, true);
+});
+
 test("actions: missing secret gives a clear 500", async () => {
   const res = await new Beepo({ signingSecret: "" }).actions({}).call(null, press(pressBody("x")));
   assert.equal(res.status, 500);

@@ -189,6 +189,11 @@ export interface ActionRequest<Id extends string = string, Payload = Record<stri
   /** Event name, e.g. "payment.failed". */
   event: string;
   action_id: Id;
+  /**
+   * "button" for a button press, "ask" for the answer to an ask with a callback URL (both are signed
+   * with the same secret). Missing on presses from Beepo before 2026-12-19.
+   */
+  kind?: "button" | "ask";
   /** The action's payload from send(), or null. */
   payload: Payload;
   user: string;
@@ -1099,6 +1104,8 @@ export class Beepo<E extends EventMap = EventMap, A extends ActionMap = ActionMa
         return json({ error: (e as Error).message }, 500);
       }
       if (!action) return json({ error: "bad signature" }, 401);
+      // An ask's answer is signed like a press, but it is not one: never run a button handler for it.
+      if (action.kind === "ask") return json({ error: "this is an ask's answer, not a button press; point callback_url at its own route" }, 400);
       const handler = (handlers as Record<string, ActionHandler | undefined>)[action.action_id];
       if (!handler) return json({ error: `no handler for action "${action.action_id}"` }, 404);
       try {
