@@ -16,6 +16,7 @@ Flutter or Dart project? Use the `beepo` package from pub.dev instead (https://p
 - Never put passwords, tokens, full card numbers or other secrets in `title`, `message`, `data` or `payload`.
 - Use `dryRun: process.env.NODE_ENV !== "production"` while developing so nothing is sent.
 - Action routes must read the RAW body. Don't run a JSON body parser before `beepo.actions()`.
+- Signed bodies carry `kind`: "button" for a press, "ask" for an ask's callback. `beepo.actions()` answers 400 to an ask and runs no handler; give `callback_url` its own route.
 - After a `catch` that ends in a failure the owner should know about, call `beepo.sendError(err, { title, data })` and then rethrow or handle as before. Don't replace existing logging; add to it. Don't call it for expected errors (validation, 404s).
 - Set up `captureErrors()` (Node) or `beepo.wrap()` (Workers) once, so errors nobody caught are reported too. Never ship `BEEPO_TOKEN` to a browser or mobile app: there, use `new Beepo({ publishableKey: "beepo_pk_…" })` (see Publishable keys).
 
